@@ -1,0 +1,51 @@
+name: build-desktop
+on:
+  push: { branches: [main], tags: ['v*'] }
+  workflow_dispatch:
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, task: packageMsi, glob: 'build/compose/binaries/main/msi/*.msi', portable: 'Aniteca-PC-portatil-windows.zip' }
+          - { os: ubuntu-latest,  task: packageDeb, glob: 'build/compose/binaries/main/deb/*.deb', portable: 'Aniteca-PC-portatil-linux.tar.gz' }
+    runs-on: ${{ matrix.os }}
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Conferir a versão (tag = build.gradle.kts = AppInfo.VERSION)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          grep -q "packageVersion = \"$V\"" build.gradle.kts || { echo "A tag é v$V mas o packageVersion do build.gradle.kts é outro."; exit 1; }
+          grep -q "VERSION = \"$V\"" src/main/kotlin/app/aniteca/desktop/Model.kt || { echo "A tag é v$V mas o AppInfo.VERSION do Model.kt é outro."; exit 1; }
+      - name: Gerar o instalador
+        run: gradle ${{ matrix.task }} --no-daemon
+      - name: Gerar a versão portátil (sem instalar)
+        run: gradle createDistributable --no-daemon
+      - name: Compactar a versão portátil (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path build/compose/binaries/main/app/Aniteca -DestinationPath ${{ matrix.portable }}
+      - name: Compactar a versão portátil (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf ${{ matrix.portable }} -C build/compose/binaries/main/app Aniteca
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aniteca-PC-${{ matrix.os }}
+          path: |
+            ${{ matrix.glob }}
+            ${{ matrix.portable }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ matrix.glob }}
+            ${{ matrix.portable }}
+          body_path: RELEASE_NOTES.md
