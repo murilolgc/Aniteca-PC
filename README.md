@@ -26,15 +26,12 @@ O app olha a última **Release** do GitHub ao abrir e a cada 6 horas. Se a vers�
 - Linux: Debian/Ubuntu abre o `.deb` no instalador do sistema; outras distros baixam o `.tar.gz` e abrem a pasta.
 
 ### Publicar uma versão nova
-1. Aumente o número em **dois lugares**: `packageVersion` no `build.gradle.kts` e `AppInfo.VERSION` no `Model.kt` (ex.: `1.1.1`).
-2. Escreva as novidades no `RELEASE_NOTES.md` (é o texto que aparece em "Novidades").
-3. Commit e push.
-4. No GitHub: Releases → Draft a new release → tag `v1.1.1` (o mesmo número) → Publish. O build confere os números, gera os instaladores e anexa à Release; quem tem o app recebe o aviso.
-Se a tag e os números não baterem, o build falha de propósito.
+Quem escreve a versão e as notas é o Claude, junto com a mudança: o zip já vem com `packageVersion` (build.gradle.kts), `AppInfo.VERSION` (Model.kt) e o `RELEASE_NOTES.md` atualizados. Você só envia o conteúdo da pasta para o GitHub (commit + push na `main`). O workflow confere os números, gera os instaladores e **publica sozinho a Release `v<versão>`** (a tag é criada por ele). Quem tem o app recebe o aviso.
+Se os números de versão não baterem, o build falha de propósito.
 
 ## Como gerar os instaladores
 1. Suba esta pasta num repositório do GitHub.
-2. **Actions → build-desktop → Run workflow**: saem `.msi`, `.deb` e os portáteis em *Artifacts*. Com uma tag `v1.1.0` eles vão também para as *Releases*.
+2. Cada push na `main` roda o **build-desktop** sozinho (ou rode à mão em Actions → Run workflow): saem `.msi`, `.deb` e os portáteis, e a Release da versão é criada em *Releases*.
 3. Rodar direto (JDK 17 e Gradle 8.9): `gradle run`.
 
 ## Onde ficam os dados
