@@ -157,7 +157,8 @@ class Model(private val scope: CoroutineScope) {
     private val syncMutex = Mutex()
     private var syncAgain = false
 
-    fun setPrefs(p: Prefs) { prefs = p; Store.savePrefs(p) }
+    // @JvmName: a propriedade "prefs" já gera um setPrefs(Prefs) no bytecode; o nome interno diferente evita o choque (no código continua m.setPrefs(...))
+    @JvmName("applyPrefs") fun setPrefs(p: Prefs) { prefs = p; Store.savePrefs(p) }
     fun toast(msg: String) { toastMsg = msg; toastJob?.cancel(); toastJob = scope.launch { delay(4000); toastMsg = "" } }
     fun view() = View(lib, prefs.showAdult)
 
