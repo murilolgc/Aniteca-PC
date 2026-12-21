@@ -176,7 +176,7 @@ class Cloud(private val secrets: SecretStore) {
     }
 
     /** 1) apaga o que você apagou, 2) baixa a nuvem, 3) envia o que é novo/mais recente. Cada tabela falha sozinha, sem derrubar as outras. */
-    /** [afterDownload] (só no PC): recebe o que veio da nuvem e as tabelas que falharam, e devolve a biblioteca que será enviada (ex.: já sem o que foi apagado em outro aparelho). */
+    /** [afterDownload] (só no PC): recebe o que veio da nuvem e as tabelas que falharam, e devolve a biblioteca que será enviada. */
     suspend fun exchange(lib0: Library, afterDownload: ((Remote, Set<String>) -> Library)? = null): Report = withContext(Dispatchers.IO) {
         val warn = mutableListOf<String>(); val done = mutableListOf<String>(); val denied = linkedSetOf<String>()
         var prefsOk = true   // a tabela de preferências (aparência) é opcional: se faltar, o app segue sem avisar

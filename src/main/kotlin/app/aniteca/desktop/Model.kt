@@ -8,10 +8,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -20,80 +25,23 @@ import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.1.0" }
+object AppInfo { const val VERSION = "1.2.0" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
-
-fun kindLabel(k: Kind): String = if (k.noImage() == Kind.VIDEO) "Anime" else "Mangá"
-
-private fun clock(ms: Long): String {
-    val s = ms / 1000; val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
-}
-
-/** "12:30 / 24:00", "página 5 de 30", "aberto" ou "✓ Concluído" (com o nome do episódio/capítulo, quando tem). */
-fun progressText(p: Progress): String {
-    val body = when {
-        p.done -> "✓ Concluído"
-        p.durationMs > 0 -> clock(p.positionMs) + " / " + clock(p.durationMs)
-        p.total > 0 -> "página ${p.pageIndex + 1} de ${p.total}"
-        p.positionMs > 0 -> clock(p.positionMs)
-        p.pageIndex > 0 -> "página ${p.pageIndex + 1}"
-        else -> "aberto"
-    }
-    return if (p.label.isNotBlank()) p.label + " · " + body else body
-}
-
-fun progressFraction(p: Progress): Float = when {
-    p.done -> 1f
-    p.durationMs > 0 -> (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f)
-    p.total > 0 -> ((p.pageIndex + 1).toFloat() / p.total).coerceIn(0f, 1f)
-    else -> 0f
-}
-
-/** A biblioteca (formato do celular) já organizada para a tela. */
-class View(val lib: Library, val showAdult: Boolean) {
-    val progressBy: Map<String, Progress> = lib.progress.associateBy { it.pageUrl }
-    private val children: Map<String, List<Progress>> = lib.progress.filter { it.parent.isNotBlank() }.groupBy { it.parent }
-    private val itemBy: Map<String, Item> = lib.items.associateBy { it.pageUrl }
-    val libraryUrls: Set<String> = lib.items.map { it.pageUrl }.toHashSet()
-
-    /** Itens que aparecem (sem episódios soltos; +18 só se estiver ligado). */
-    val items: List<Item> = lib.items.filter { it.epOf.isEmpty() && (showAdult || !lib.isAdult(it)) }
-
-    fun sourceOf(i: Item): Source? = lib.sources.firstOrNull { it.baseUrl == i.sourceUrl }
-    fun sourceName(i: Item): String = sourceOf(i)?.name ?: i.sourceUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.").trimEnd('/')
-    fun isAdult(i: Item) = lib.isAdult(i)
-
-    /** O último ponto em que você parou nesse item (ou em algum episódio/capítulo dele). */
-    fun lastProgress(i: Item): Progress? =
-        (listOfNotNull(progressBy[i.pageUrl]) + (children[i.pageUrl] ?: emptyList())).maxByOrNull { it.updatedMs }
-
-    fun recentChildren(i: Item): List<Progress> = (children[i.pageUrl] ?: emptyList()).sortedByDescending { it.updatedMs }
-
-    /** "Continuar": o último ponto de cada série/obra que ainda não terminou. */
-    fun continueList(): List<Pair<Item, Progress>> =
-        lib.progress.filter { it.updatedMs > 0 }
-            .groupBy { it.parent.ifBlank { it.pageUrl } }
-            .mapNotNull { (key, list) -> itemBy[key]?.takeIf { it.epOf.isEmpty() && (showAdult || !lib.isAdult(it)) }
-                ?.let { item -> list.maxByOrNull { it.updatedMs }?.takeIf { !it.done }?.let { item to it } } }
-            .sortedByDescending { it.second.updatedMs }
-            .take(20)
-
-    fun visibleCategories(): List<Category> = lib.categories.filter { showAdult || !it.nsfw }
-}
 
 /** Uma linha da busca: o que veio de UMA fonte. */
 data class SearchRow(val source: Source, val hits: List<Hit> = emptyList(), val next: String? = null, val loading: Boolean = false,
     val error: String? = null, val note: String = "")
 
-/** Episódios/capítulos lidos da página de um item. */
-data class EpState(val loading: Boolean = false, val list: List<Episode> = emptyList(), val error: String? = null)
+/** O que a tela de detalhe mostra de uma obra: episódios/capítulos (com temporadas), descrição, tags. */
+data class DetailState(val loading: Boolean = false, val loaded: Boolean = false, val eps: List<Episode> = emptyList(),
+    val desc: String = "", val tags: List<Tag> = emptyList(), val author: String? = null, val error: String? = null)
 
-/** Estado do app: login, biblioteca (mesmo formato do celular), busca e sincronização. */
+/** Estado do app: login, biblioteca (mesmo formato do celular), busca, amizades e sincronização. */
 class Model(private val scope: CoroutineScope) {
     private val secrets = FileSecrets(File(Store.dir, "secrets.json"))
     val cloud = Cloud(secrets)
+    val fr = FriendsState(cloud, scope)
 
     init {
         // login da versão 1.0 (só leitura) -> cofre novo, para não pedir a senha de novo
@@ -104,38 +52,43 @@ class Model(private val scope: CoroutineScope) {
         AdBlock.start(Store.dir)
     }
 
-    var prefs by mutableStateOf(Store.loadPrefs())
     var lib by mutableStateOf((Store.loadLibrary() ?: Library()).migrated().also { AdBlock.protect(it.sources.mapNotNull { s -> hostOf(s.baseUrl) }) })
         private set
     var loggedIn by mutableStateOf(cloud.loggedIn())
     var email by mutableStateOf(cloud.email ?: "")
-    var busy by mutableStateOf(false)         // entrando na conta
+    var nick by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)         // entrando na conta / adicionando fonte
     var syncing by mutableStateOf(false)
     var status by mutableStateOf("")
     var loginError by mutableStateOf<String?>(null)
     var toastMsg by mutableStateOf("")
     var unsynced by mutableStateOf(false)     // há mudanças que ainda não subiram para a nuvem
 
+    init { AdBlock.enabled = lib.settings.adBlock }
+
     // ---- atualização do app (GitHub Releases) ----
-    var update by mutableStateOf<UpdateInfo?>(null)      // versão nova encontrada
-    var updDismissed by mutableStateOf(false)            // "Depois" (só até fechar o app)
-    var updProgress by mutableStateOf<Float?>(null)      // baixando (0..1)
+    var update by mutableStateOf<UpdateInfo?>(null)
+    var updDismissed by mutableStateOf(false)
+    var updProgress by mutableStateOf<Float?>(null)
     var updMsg by mutableStateOf("")
     var checkingUpd by mutableStateOf(false)
     var showNotes by mutableStateOf(false)
     var exitRequested by mutableStateOf(false)
     private var updReady: File? = null
 
+    // ---- navegação ----
+    var tab by mutableStateOf(0)                       // 0 biblioteca · 1 buscar · 2 fontes · 3 amigos · 4 ajustes
+    var viewing by mutableStateOf<Item?>(null)         // obra aberta (da biblioteca ou de um resultado)
+    var groupKey by mutableStateOf<String?>(null)      // série (continuações) aberta na biblioteca
+    var details by mutableStateOf<Map<String, DetailState>>(emptyMap())
+
     // ---- biblioteca ----
-    var tab by mutableStateOf(0)                       // 0 biblioteca · 1 buscar · 2 fontes · 3 conta
-    var kind by mutableStateOf<Kind?>(null)
-    var cat by mutableStateOf<String?>(null)
-    var query by mutableStateOf("")
+    var libQuery by mutableStateOf("")
+    var libSearching by mutableStateOf(false)
     var favOnly by mutableStateOf(false)
     var newOnly by mutableStateOf(false)
-    var sortAz by mutableStateOf(false)
-    var selected by mutableStateOf<String?>(null)      // pageUrl do item aberto na biblioteca
-    var eps by mutableStateOf<Map<String, EpState>>(emptyMap())
+    var selection by mutableStateOf<Set<String>>(emptySet())
+    var checking by mutableStateOf(false)
 
     // ---- busca ----
     var sQuery by mutableStateOf("")
@@ -144,8 +97,7 @@ class Model(private val scope: CoroutineScope) {
     var sInit by mutableStateOf(false)
     var rows by mutableStateOf<List<SearchRow>>(emptyList())
     var searching by mutableStateOf(false)
-    var sFocus by mutableStateOf<String?>(null)        // baseUrl da fonte aberta em tela cheia
-    var sOpen by mutableStateOf<Pair<Source, Hit>?>(null)
+    var sFocus by mutableStateOf<String?>(null)        // baseUrl da fonte aberta (a busca vale só para ela)
     var sSearched by mutableStateOf("")
     private var searchJob: Job? = null
 
@@ -157,10 +109,7 @@ class Model(private val scope: CoroutineScope) {
     private val syncMutex = Mutex()
     private var syncAgain = false
 
-    // @JvmName: a propriedade "prefs" já gera um setPrefs(Prefs) no bytecode; o nome interno diferente evita o choque (no código continua m.setPrefs(...))
-    @JvmName("applyPrefs") fun setPrefs(p: Prefs) { prefs = p; Store.savePrefs(p) }
     fun toast(msg: String) { toastMsg = msg; toastJob?.cancel(); toastJob = scope.launch { delay(4000); toastMsg = "" } }
-    fun view() = View(lib, prefs.showAdult)
 
     // ------------------------------------------------------------------ gravar e sincronizar
     private fun scheduleSave() {
@@ -274,7 +223,7 @@ class Model(private val scope: CoroutineScope) {
             busy = true; loginError = null
             val err = cloud.auth(mail.trim(), pass, false)
             busy = false
-            if (err == null) { loggedIn = true; email = cloud.email ?: mail.trim(); sync() } else loginError = err
+            if (err == null) { loggedIn = true; email = cloud.email ?: mail.trim(); sync(); loadNick() } else loginError = err
         }
     }
 
@@ -282,10 +231,25 @@ class Model(private val scope: CoroutineScope) {
         cloud.logout()
         secrets.removeWhere { it.startsWith("cookie|") || it.startsWith("cred|") }
         Store.clearAccount()
-        syncState = SyncState(); lib = Library(); loggedIn = false; email = ""; status = ""; selected = null; unsynced = false
-        kind = null; cat = null; query = ""; favOnly = false; newOnly = false; tab = 0; rows = emptyList(); sOpen = null; sFocus = null; eps = emptyMap()
+        syncState = SyncState(); lib = Library(); loggedIn = false; email = ""; nick = null; status = ""; unsynced = false
+        viewing = null; groupKey = null; selection = emptySet(); libQuery = ""; libSearching = false; favOnly = false; newOnly = false
+        tab = 0; rows = emptyList(); sFocus = null; details = emptyMap(); fr.clear()
     }
     fun signOut() { leave(); loginError = null }
+
+    fun loadNick() { scope.launch { nick = try { cloud.loadNick() } catch (e: CancellationException) { throw e } catch (e: Exception) { nick } } }
+
+    fun setNick(n: String, done: (String?) -> Unit) {
+        scope.launch {
+            busy = true
+            val e = cloud.setNick(n.trim())
+            if (e == null) nick = n.trim()
+            busy = false; done(e)
+        }
+    }
+
+    fun changePassword(p: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = cloud.changePassword(p); busy = false; done(e) } }
+    fun sendIdea(text: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = cloud.sendIdea(text.trim()); busy = false; done(e) } }
 
     // ------------------------------------------------------------------ cookies/login dos sites
     private fun hostOf(u: String) = runCatching { URI(u).host?.removePrefix("www.") }.getOrNull()
@@ -307,6 +271,17 @@ class Model(private val scope: CoroutineScope) {
     }
     fun siteLogout(s: Source) { secrets.put(cookieKey(s.baseUrl), null); secrets.put("cred|" + (hostOf(s.baseUrl) ?: s.baseUrl), null); toast("Saiu do site ${s.name}.") }
 
+    // ------------------------------------------------------------------ ajustes da biblioteca (só neste computador)
+    private fun setting(f: (Settings) -> Settings) = mutate(sync = false) { it.copy(settings = f(it.settings)) }
+    fun setShowAdult(b: Boolean) = setting { it.copy(showAdult = b) }
+    fun setLibType(i: Int) { selection = emptySet(); setting { it.copy(libraryType = i, libraryCat = "all") } }
+    fun setLibCat(v: String) { if (lib.settings.libraryCat != v) setting { it.copy(libraryCat = v) } }
+    fun setSort(v: String) = setting { it.copy(librarySort = v) }
+    fun setGrid(b: Boolean) = setting { it.copy(libraryGrid = b) }
+    fun setGroupSimilar(b: Boolean) = setting { it.copy(groupSimilar = b) }
+    fun setFilterByName(b: Boolean) = setting { it.copy(filterByName = b) }
+    fun setAdBlock(b: Boolean) { AdBlock.enabled = b; setting { it.copy(adBlock = b) } }
+
     // ------------------------------------------------------------------ busca
     /** Ao abrir a aba Buscar pela primeira vez: as fontes favoritas já vêm marcadas (como no celular). */
     fun initSearch() {
@@ -316,13 +291,18 @@ class Model(private val scope: CoroutineScope) {
         if (fav.isNotEmpty()) sSources = fav
     }
 
+    /** Busca em todas as fontes escolhidas; dentro de uma fonte aberta ([sFocus]) a busca vale só para ela, como no celular. */
     fun search() {
         val q = sQuery.trim()
         if (q.isEmpty()) return
         searchJob?.cancel()
         val k = sKind
-        val pool = lib.sources.filter { (prefs.showAdult || !it.adult) && (k == null || it.has(k)) && (sSources.isEmpty() || it.baseUrl in sSources) }
-        sSearched = q; sFocus = null; sOpen = null
+        val focus = sFocus
+        val pool = lib.sources.filter { s ->
+            if (focus != null) s.baseUrl == focus
+            else (lib.settings.showAdult || !s.adult) && (k == null || s.has(k)) && (sSources.isEmpty() || s.baseUrl in sSources)
+        }
+        sSearched = q
         if (pool.isEmpty()) { rows = emptyList(); searching = false; toast("Nenhuma fonte para esse tipo. Adicione links na aba Fontes."); return }
         rows = pool.map { SearchRow(it, loading = true) }
         searching = true
@@ -382,15 +362,42 @@ class Model(private val scope: CoroutineScope) {
         }
     }
 
+    /** Transforma um resultado da busca no "livro" que a tela de detalhe abre (ainda fora da biblioteca). */
+    fun itemOfHit(s: Source, h: Hit): Item =
+        lib.items.firstOrNull { it.pageUrl == h.pageUrl }
+            ?: Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), h.adult || s.adult, author = h.author ?: "")
+
+    // ------------------------------------------------------------------ detalhe da obra
+    fun openItem(i: Item) { viewing = i; loadDetail(i) }
+    fun closeItem() { viewing = null }
+
+    fun loadDetail(i: Item, force: Boolean = false) {
+        val cur = details[i.pageUrl]
+        if (!force && cur != null && (cur.loading || cur.loaded)) return
+        details = details + (i.pageUrl to (cur ?: DetailState()).copy(loading = true, error = null))
+        scope.launch {
+            val ck = cookieFor(i.pageUrl)
+            val eps = try { withContext(Dispatchers.IO) { Net.episodes(i.pageUrl, ck, loose = i.kind == Kind.COMIC) } }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            val d = try { withContext(Dispatchers.IO) { Net.details(i.pageUrl, ck) } }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            details = details + (i.pageUrl to DetailState(
+                loading = false, loaded = true, eps = eps.orEmpty(), desc = d?.desc ?: "", tags = d?.tags ?: emptyList(), author = d?.author,
+                error = if (eps == null && d == null) "Não consegui abrir a página da obra." else null))
+        }
+    }
+
     // ------------------------------------------------------------------ itens da biblioteca
-    /** Adiciona um resultado da busca à biblioteca (vai para a nuvem e aparece no celular). */
-    fun addHit(s: Source, h: Hit, cats: List<String>, fav: Boolean = false) {
-        if (lib.items.any { it.pageUrl == h.pageUrl }) { toast("Já está na biblioteca."); return }
+    fun inLibrary(url: String) = lib.items.any { it.pageUrl == url }
+
+    /** Adiciona uma obra à biblioteca (vai para a nuvem e aparece no celular). */
+    fun addItem(book: Item, cats: List<String>, fav: Boolean = book.fav) {
+        if (inLibrary(book.pageUrl)) { toast("Já está na biblioteca."); return }
         val now = System.currentTimeMillis()
-        val item = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), h.adult || s.adult, categories = cats,
-            updatedMs = now, addedMs = now, author = h.author ?: "", fav = fav)
+        val item = book.copy(categories = cats, updatedMs = now, addedMs = now, fav = fav, epOf = "")
         mutate { l -> if (l.items.any { it.pageUrl == item.pageUrl }) l else l.copy(items = l.items + item) }
         toast("Adicionado à biblioteca ✓")
+        if (viewing?.pageUrl == item.pageUrl) viewing = item
         enrich(item)
     }
 
@@ -411,25 +418,90 @@ class Model(private val scope: CoroutineScope) {
         }
     }
 
-    fun toggleFav(item: Item) = mutate { l ->
+    private fun updateItems(urls: Set<String>, f: (Item) -> Item) {
         val now = System.currentTimeMillis()
-        l.copy(items = l.items.map { if (it.pageUrl == item.pageUrl) it.copy(fav = !it.fav, updatedMs = now) else it })
+        mutate { l -> l.copy(items = l.items.map { if (it.pageUrl in urls) f(it).copy(updatedMs = now) else it }) }
     }
 
-    fun toggleCategory(item: Item, name: String) = mutate { l ->
-        val now = System.currentTimeMillis()
-        l.copy(items = l.items.map { if (it.pageUrl == item.pageUrl) it.copy(categories = if (name in it.categories) it.categories - name else it.categories + name, updatedMs = now) else it })
+    fun toggleFav(book: Item) {
+        val mine = lib.items.firstOrNull { it.pageUrl == book.pageUrl }
+        if (mine == null) addItem(book, emptyList(), fav = true) else updateItems(setOf(mine.pageUrl)) { it.copy(fav = !it.fav) }
     }
 
-    fun addCategory(name: String, k: Kind?) {
+    fun setCategories(urls: Set<String>, cats: List<String>) = updateItems(urls) { it.copy(categories = cats) }
+    fun addCategoriesTo(urls: Set<String>, cats: List<String>) = updateItems(urls) { it.copy(categories = (it.categories + cats).distinct()) }
+    fun toggleItemAdult(i: Item) = updateItems(setOf(i.pageUrl)) { it.copy(adult = !it.adult) }
+    fun editItem(i: Item, title: String, author: String) = updateItems(setOf(i.pageUrl)) { it.copy(title = title.ifBlank { it.title }, author = author.trim()) }
+
+    fun addCategory(name: String, nsfw: Boolean, k: Kind?) {
         val n = name.trim(); if (n.isEmpty() || lib.categories.any { it.name.equals(n, true) }) return
-        mutate { l -> l.copy(categories = l.categories + Category(n, false, k?.noImage())) }
+        mutate { l -> l.copy(categories = l.categories + Category(n, nsfw, k?.noImage())) }
     }
 
-    fun removeItem(item: Item) {
-        if (selected == item.pageUrl) selected = null
-        mutate { l -> l.copy(items = l.items.filter { it.pageUrl != item.pageUrl }, pendingDeletes = l.pendingDeletes + "items|${item.pageUrl}") }
-        toast("Removido da biblioteca.")
+    fun renameCategory(old: String, new: String, nsfw: Boolean) {
+        val n = new.trim(); if (n.isEmpty()) return
+        mutate { l -> l.copy(
+            categories = l.categories.map { if (it.name == old) it.copy(name = n, nsfw = nsfw) else it },
+            items = l.items.map { i -> if (old in i.categories) i.copy(categories = i.categories.map { c -> if (c == old) n else c }, updatedMs = System.currentTimeMillis()) else i },
+            pendingDeletes = if (n != old) l.pendingDeletes + "categories|$old" else l.pendingDeletes) }
+        if (lib.settings.libraryCat == "c:$old") setLibCat("c:$n")
+    }
+
+    fun deleteCategory(name: String) {
+        mutate { l -> l.copy(
+            categories = l.categories.filter { it.name != name },
+            items = l.items.map { i -> if (name in i.categories) i.copy(categories = i.categories - name, updatedMs = System.currentTimeMillis()) else i },
+            pendingDeletes = l.pendingDeletes + "categories|$name") }
+        if (lib.settings.libraryCat == "c:$name") setLibCat("all")
+    }
+
+    fun removeItems(urls: Set<String>) {
+        if (urls.isEmpty()) return
+        if (viewing?.pageUrl in urls) viewing = null
+        selection = selection - urls
+        mutate { l -> l.copy(items = l.items.filter { it.pageUrl !in urls }, pendingDeletes = l.pendingDeletes + urls.map { "items|$it" }) }
+        toast(if (urls.size == 1) "Removido da biblioteca." else "${urls.size} obras removidas da biblioteca.")
+    }
+
+    /** Em segundo plano, olha se as obras têm episódios/capítulos novos (etiqueta "Novo"). Sem [force], só as não olhadas nas últimas 6 horas. */
+    fun checkNew(force: Boolean = false) {
+        if (checking) return
+        val kind = if (lib.settings.libraryType == 1) Kind.COMIC else Kind.VIDEO
+        val now = System.currentTimeMillis()
+        val targets = lib.items.filter { it.epOf.isEmpty() && it.kind.noImage() == kind && (force || now - it.checkedMs > 6 * 3_600_000L) }
+        if (targets.isEmpty()) { if (force) toast("Tudo já está em dia."); return }
+        checking = true
+        scope.launch {
+            val sem = Semaphore(4)
+            var changed = 0
+            coroutineScope {
+                targets.map { t -> async {
+                    sem.withPermit {
+                        val n = try { withContext(Dispatchers.IO) { Net.countContent(t.pageUrl, t.kind, cookieFor(t.pageUrl)) } }
+                            catch (e: CancellationException) { throw e } catch (e: Exception) { 0 }
+                        if (n > 0) { applyCount(t.pageUrl, n); if (n > t.liveCount && t.baseCount > 0 && n > t.baseCount) changed++ }
+                    }
+                } }.awaitAll()
+            }
+            checking = false
+            if (force) toast(if (changed > 0) "$changed obra(s) com novidades." else "Nenhuma novidade.")
+        }
+    }
+
+    private fun applyCount(url: String, n: Int) {
+        val cur = lib.items.firstOrNull { it.pageUrl == url } ?: return
+        val now = System.currentTimeMillis()
+        if (cur.liveCount == n && cur.baseCount > 0) { updateCheckedOnly(url, now); return }
+        mutate { l -> l.copy(items = l.items.map { i ->
+            if (i.pageUrl != url) i else i.copy(baseCount = if (i.baseCount == 0) n else i.baseCount, liveCount = n, checkedMs = now, updatedMs = now) }) }
+    }
+    private fun updateCheckedOnly(url: String, now: Long) = mutate(sync = false) { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(checkedMs = now) else it }) }
+
+    /** Viu/abriu: o que era novidade passa a ser conhecido (some a etiqueta "Novo"). */
+    private fun acknowledgeNew(item: Item) {
+        val cur = lib.items.firstOrNull { it.pageUrl == item.pageUrl } ?: return
+        if (!cur.hasNew()) return
+        updateItems(setOf(cur.pageUrl)) { it.copy(baseCount = it.liveCount) }
     }
 
     // ------------------------------------------------------------------ visto / progresso (vai para a nuvem e aparece no celular)
@@ -446,34 +518,28 @@ class Model(private val scope: CoroutineScope) {
         }
     }
 
-    fun setDoneMany(parent: String, list: List<Episode>, done: Boolean) = mutate { l ->
-        val titles = list.associate { it.url to it.title }
-        withProgress(l, list.map { it.url }, System.currentTimeMillis()) { old ->
+    /** Vários itens da biblioteca de uma vez (seleção): visto/lido ou não. */
+    fun setDoneItems(urls: Set<String>, done: Boolean) {
+        if (urls.isEmpty()) return
+        mutate { l -> withProgress(l, urls.toList(), System.currentTimeMillis()) { old ->
+            old.copy(done = done, positionMs = if (done) old.positionMs else 0L, pageIndex = if (done) old.pageIndex else 0) } }
+    }
+
+    /** Episódios/capítulos de uma obra de uma vez. */
+    fun setDoneEps(book: Item, list: List<Episode>, done: Boolean) {
+        if (list.isEmpty()) return
+        val titles = list.associate { it.url to epName(it) }
+        mutate { l -> withProgress(l, list.map { it.url }, System.currentTimeMillis()) { old ->
             old.copy(done = done, positionMs = if (done) old.positionMs else 0L, pageIndex = if (done) old.pageIndex else 0,
-                parent = parent, label = titles[old.pageUrl]?.takeIf { it.isNotBlank() } ?: old.label)
-        }
+                parent = book.pageUrl, label = titles[old.pageUrl]?.takeIf { it.isNotBlank() } ?: old.label) } }
+        if (done) acknowledgeNew(book)
     }
 
-    /** Abre o episódio/capítulo no navegador e anota que você abriu (o celular mostra em "Continuar"). */
-    fun openEpisode(item: Item, ep: Episode) {
+    /** Abre o episódio/capítulo no navegador e anota que você abriu (o celular mostra onde você parou). */
+    fun openEpisode(book: Item, ep: Episode) {
         openUrl(ep.url)
-        mutate { l ->
-            withProgress(l, listOf(ep.url), System.currentTimeMillis()) { old -> old.copy(parent = item.pageUrl, label = ep.title.ifBlank { old.label }) }
-        }
-    }
-
-    fun loadEpisodes(item: Item) {
-        if (eps[item.pageUrl]?.loading == true) return
-        eps = eps + (item.pageUrl to EpState(loading = true))
-        scope.launch {
-            val ck = cookieFor(item.pageUrl)
-            val r = try { withContext(Dispatchers.IO) { Net.episodes(item.pageUrl, ck, loose = item.kind == Kind.COMIC) } }
-                catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-            eps = eps + (item.pageUrl to
-                if (r == null) EpState(error = "Não consegui abrir a página.")
-                else if (r.isEmpty()) EpState(error = "Essa página não lista episódios/capítulos (ou só aparecem no navegador interno do celular).")
-                else EpState(list = r))
-        }
+        mutate { l -> withProgress(l, listOf(ep.url), System.currentTimeMillis()) { old -> old.copy(parent = book.pageUrl, label = epName(ep).ifBlank { old.label }) } }
+        acknowledgeNew(book)
     }
 
     // ------------------------------------------------------------------ fontes
@@ -519,7 +585,7 @@ class Model(private val scope: CoroutineScope) {
     /** Remove a fonte e, como no celular, os itens da biblioteca que vieram dela. */
     fun removeSource(s: Source) {
         val urls = lib.items.filter { it.sourceUrl == s.baseUrl }.map { it.pageUrl }.toHashSet()
-        if (selected in urls) selected = null
+        if (viewing?.pageUrl in urls) viewing = null
         syncState = syncState.copy(dirtySources = syncState.dirtySources - s.baseUrl); Store.saveSyncState(syncState)
         mutate { l -> l.copy(
             sources = l.sources.filter { it.baseUrl != s.baseUrl },

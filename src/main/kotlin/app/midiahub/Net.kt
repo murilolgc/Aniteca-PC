@@ -171,10 +171,21 @@ object Net {
 
     private val junkSel = "nav, header, footer, aside, .sidebar, #sidebar, .widget, .menu, .navbar, .related, .popular, .trending, .slider, .carousel, .banner"
 
+    private val catWord = Regex("^(doujinshi|doujin|manga|manhwa|manhua|comics?|western|image\\s*set|artist\\s*cg|game\\s*cg|non-?h|misc|cosplay|novel|hentai|new|hot|popular|top|raw)$", RegexOption.IGNORE_CASE)
+    private val catPath = Regex("/(category|categories|tags?|genres?|types?|parody|parodies|artists?|groups?|languages?|characters?)/", RegexOption.IGNORE_CASE)
+    /** Cabeçalho que é só o rótulo da categoria ("Doujinshi", "Manga"), com link para /category/...: não é o nome da obra. */
+    private fun isCategoryHeading(h: Element): Boolean {
+        val l = h.selectFirst("a[href]")?.absUrl("href") ?: ""
+        return catPath.containsMatchIn(l) || catWord.matches(h.text().trim())
+    }
     private fun cardTitle(a: Element, img: Element): String {
         a.attr("title").trim().takeIf { it.isNotBlank() }?.let { return it.take(140) }
         val box = a.parent()?.parent()?.takeIf { p -> p.select("a[href]:has(img)").size <= 1 } ?: a.parent()
-        box?.selectFirst("h1,h2,h3,h4,h5,h6,[class*=title],[class*=name]")?.text()?.trim()?.takeIf { it.isNotBlank() }?.let { return it.take(140) }
+        val heads = box?.select("h1,h2,h3,h4,h5,h6,[class*=title],[class*=name]")?.filter { it.text().isNotBlank() && !isCategoryHeading(it) }.orEmpty()
+        val href = a.absUrl("href").trimEnd('/')
+        // o título de verdade costuma ser o cabeçalho cujo link abre a mesma obra do card
+        heads.firstOrNull { h -> h.selectFirst("a[href]")?.absUrl("href")?.trimEnd('/') == href }?.text()?.trim()?.let { return it.take(140) }
+        heads.firstOrNull()?.text()?.trim()?.let { return it.take(140) }
         return img.attr("alt").ifBlank { a.text() }.trim().take(140)
     }
     private val adultBadge = Regex("(\\+\\s?18|\\b18\\s?\\+|\\badult[oa]?s?\\b|hentai|nsfw|\\br-?18\\b|erotic)", RegexOption.IGNORE_CASE)
@@ -803,15 +814,35 @@ object Net {
     private val badImg = Regex("avatar|gravatar|logo|icon|emoji|sprite|loading|placeholder|banner|/ads?/|adserver|pixel|badge|button|spinner|blank\\.|1x1", RegexOption.IGNORE_CASE)
     private val imgExt = Regex("\\.(jpe?g|png|webp|gif)(\\?.*)?$", RegexOption.IGNORE_CASE)
 
+    /** Da lista "srcset" (várias versões da mesma imagem, 300w, 768w, 1200w...), a maior. Antes valia o "src", que costuma ser a versão pequena. */
+    private fun srcsetBest(img: Element): String? {
+        var best: String? = null; var bestW = -1.0
+        for (a in listOf("data-srcset", "srcset")) {
+            for (part in img.attr(a).split(",")) {
+                val t = part.trim().split(Regex("\\s+")); val u = t.firstOrNull().orEmpty()
+                if (u.isBlank() || u.startsWith("data:")) continue
+                val d = t.getOrNull(1) ?: ""
+                val w = when { d.endsWith("w") -> d.dropLast(1).toDoubleOrNull() ?: 0.0; d.endsWith("x") -> (d.dropLast(1).toDoubleOrNull() ?: 1.0) * 1000; else -> 0.0 }
+                val abs = try { java.net.URL(java.net.URL(img.baseUri()), u).toString() } catch (e: Exception) { continue }
+                if (w > bestW) { bestW = w; best = abs }
+            }
+        }
+        return best
+    }
     private fun imgUrl(img: Element): String {
-        for (a in listOf("data-src", "data-lazy-src", "data-original", "data-url", "data-cfsrc", "src")) {
+        // atributos que o próprio site marca como "arquivo original/grande" vêm primeiro; depois a maior versão do srcset; por último o src comum
+        for (a in listOf("data-orig-file", "data-full-url", "data-large-file", "data-original", "data-src", "data-lazy-src", "data-url", "data-cfsrc")) {
             val v = img.absUrl(a); if (v.isNotBlank() && !v.startsWith("data:")) return v
         }
-        for (a in listOf("data-srcset", "srcset")) {
-            val last = img.attr(a).split(",").map { it.trim().substringBefore(" ") }.lastOrNull { it.isNotBlank() }
-            if (last != null) { val v = try { java.net.URL(java.net.URL(img.baseUri()), last).toString() } catch (e: Exception) { "" }; if (v.isNotBlank()) return v }
-        }
+        srcsetBest(img)?.let { return it }
+        val v = img.absUrl("src"); if (v.isNotBlank() && !v.startsWith("data:")) return v
         return ""
+    }
+    /** Mesma imagem, ignorando o tamanho no nome (ex.: -300x400). Usado para saber se a "página" achada é só a capa da obra. */
+    fun sameImage(a: String, b: String?): Boolean {
+        if (b.isNullOrBlank()) return false
+        fun stem(u: String) = u.substringBefore('?').substringAfterLast('/').substringBeforeLast('.').replace(Regex("-\\d{2,4}x\\d{2,4}$"), "").lowercase()
+        return stem(a) == stem(b)
     }
     private fun pageImg(img: Element, pageHost: String?): Boolean {
         val u = imgUrl(img); if (u.isBlank() || badImg.containsMatchIn(u) || AdBlock.isAdUrl(u)) return false
@@ -840,7 +871,89 @@ object Net {
 
     /** Páginas do capítulo: só as imagens da área de leitura, sem anúncios, pop-ups, comentários ou miniaturas. */
     fun resolvePages(pageUrl: String, cookie: String): List<String> =
-        Social.images(pageUrl) ?: pagesFrom(html(pageUrl, cookie), pageUrl).also { l -> l.forEach { noteRef(it, pageUrl) } }
+        Social.images(pageUrl) ?: run {
+            val d = html(pageUrl, cookie)
+            (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).also { l -> l.forEach { noteRef(it, pageUrl) } }
+        }
+
+    // ---------- galeria de MINIATURAS que abre uma página por imagem (ex.: /gallery/ID/ -> /g/ID/1/, /g/ID/2/ ...) ----------
+    private val readerCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val thumbName = Regex("thumb|/th/|_th\\b|\\d+t\\.(?:jpe?g|png|webp|gif)(?:\\?.*)?$|/cover\\.", RegexOption.IGNORE_CASE)
+    private val totalRx = Regex("(?:pages?|p[aá]ginas?)\\s*[:：]\\s*(\\d{1,4})|(\\d{1,4})\\s+(?:pages?|p[aá]ginas?)\\b", RegexOption.IGNORE_CASE)
+    private fun stemOf(u: String) = u.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+    private fun pathDir(u: String) = try { java.net.URL(u).path.substringBeforeLast('/') } catch (e: Exception) { dirOf(u) }
+
+    /** A imagem grande de uma página do leitor (a primeira imagem que não é miniatura, capa ou anúncio). */
+    private fun readerImage(url: String, cookie: String): String? {
+        val d = try { html(url, cookie) } catch (e: Exception) { return null }
+        val main = d.select("img#gimg, img#image, img#main-image, img.main-image, img[id*=page], img[class*=page], img[class*=full], img[itemprop=image], #reader img, .reader img, #viewer img, #content img, figure img").map { imgUrl(it) }
+        val any = d.select("img").map { imgUrl(it) }
+        return (main + any).firstOrNull { it.startsWith("http") && imgExt.containsMatchIn(it) && !badImg.containsMatchIn(it) && !thumbName.containsMatchIn(it) && !AdBlock.isAdUrl(it) }
+    }
+
+    /** A imagem existe e abre? (pede só o começo do arquivo; serve para conferir um endereço deduzido sem baixar a página inteira.) */
+    private fun imageExists(url: String, referer: String): Boolean = try {
+        Net.http.newCall(req(url, "", referer).newBuilder().header("Range", "bytes=0-2047").build()).execute().use { r ->
+            (r.code == 200 || r.code == 206) && (r.header("Content-Type")?.lowercase() ?: "image/").let { it.startsWith("image/") || it.contains("octet") }
+        }
+    } catch (e: Exception) { false }
+
+    /**
+     * Página da obra só com miniaturas numeradas, cada uma levando a uma página do leitor (…/1/, …/2/, …): o app monta a lista
+     * COMPLETA (usa o total "Pages: 36" da página, sem depender de apertar "View All") e pega a imagem de alta resolução de cada uma,
+     * em vez de usar as miniaturas. Devolve null se a página não for assim (o fluxo normal segue).
+     */
+    fun readerPages(d: Document, pageUrl: String, cookie: String): List<String>? {
+        readerCache[pageUrl]?.let { return it }
+        val host = hostOf(pageUrl)
+        val tail = Regex("^(.*/)(\\d{1,4})/?$")
+        val groups = HashMap<String, java.util.TreeMap<Int, Element>>()
+        for (a in d.select("a[href]:has(img)")) {
+            val h = a.absUrl("href").substringBefore('#').substringBefore('?')
+            if (h.isBlank() || hostOf(h) != host) continue
+            val m = tail.matchEntire(h) ?: continue
+            val n = m.groupValues[2].toIntOrNull() ?: continue
+            groups.getOrPut(m.groupValues[1]) { java.util.TreeMap() }.putIfAbsent(n, a)
+        }
+        val best = groups.entries.maxByOrNull { it.value.size } ?: return null
+        val prefix = best.key; val map = best.value
+        if (map.size < 3 || map.firstKey() != 1 || map.lastKey() != map.size) return null   // tem que ser 1, 2, 3... seguidos
+        if (pageUrl.startsWith(prefix)) return null                                          // já está dentro do leitor
+        val href1 = map[1]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: return null
+        val declared = totalRx.find(d.body()?.text().orEmpty())?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }?.toIntOrNull() ?: 0
+        val total = maxOf(map.size, if (declared in map.size..600) declared else 0)
+        fun urlFor(i: Int): String = map[i]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: href1.replace(Regex("/1(/?)$"), "/$i$1")
+
+        // padrão das miniaturas: ".../5t.jpg" é a miniatura da página 5, e a imagem grande é ".../5.jpg"
+        val ruleRx = Regex("^(.*/)(\\d+)t\\.([A-Za-z0-9]{3,4})(\\?.*)?$")
+        val rule = HashMap<Int, MatchResult>()
+        for ((i, a) in map) { val t = a.selectFirst("img")?.let { imgUrl(it) } ?: continue; ruleRx.matchEntire(t)?.takeIf { it.groupValues[2].toIntOrNull() == i }?.let { rule[i] = it } }
+        val lastRule = rule.entries.maxByOrNull { it.key }?.value
+        if (lastRule == null) {
+            // sem esse padrão: só aceita se a imagem grande da página 1 for mesmo a da miniatura (mesma pasta ou mesmo nome)
+            val thumb = map[1]?.selectFirst("img")?.let { imgUrl(it) } ?: return null
+            val f1 = readerImage(href1, cookie) ?: return null
+            if (pathDir(f1) != pathDir(thumb) && stemOf(f1) != stemOf(thumb).removeSuffix("t")) return null
+        }
+        fun byRule(i: Int): String? = rule[i]?.let { m -> (m.groupValues[1] + i + "." + m.groupValues[3]).takeIf { imageExists(it, pageUrl) } }
+        fun byGuess(i: Int): String? { val m = lastRule ?: return null
+            for (ext in listOf(m.groupValues[3], "jpg", "png", "webp", "gif").distinct()) { val c = m.groupValues[1] + i + "." + ext; if (imageExists(c, pageUrl)) return c }
+            return null }
+        fun resolve(i: Int): String? = byRule(i) ?: byGuess(i) ?: (if (lastRule == null) readerImage(urlFor(i), cookie) else readerImage(urlFor(i), cookie)?.takeIf { pathDir(it) == pathDir(lastRule.groupValues[1] + "x") })
+
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(5)
+        try {
+            val futs = (1..total).map { i -> pool.submit(java.util.concurrent.Callable<String?> { var r: String? = null; repeat(2) { n -> if (r == null) { r = resolve(i); if (r == null) Thread.sleep(300L * (n + 1)) } }; r }) }
+            val got = arrayOfNulls<String>(total + 1)
+            futs.forEachIndexed { k, f -> got[k + 1] = try { f.get(150, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { null } }
+            // as que falharam (site devagar ou limitando pedidos) são tentadas de novo, uma por vez, em vez de ficarem de fora
+            for (i in 1..total) if (got[i] == null) { repeat(3) { n -> if (got[i] == null) { got[i] = try { resolve(i) } catch (e: Exception) { null }; if (got[i] == null) Thread.sleep(600L * (n + 1)) } } }
+            val out = (1..total).mapNotNull { got[it] }
+            if (out.size < total * 0.5 || out.distinct().size < out.size * 0.9) return null   // não deu certo: segue o jeito antigo
+            readerCache[pageUrl] = out
+            return out
+        } finally { pool.shutdownNow() }
+    }
 
     /** Página de imagem: a(s) imagem(ns) principal(is). Galeria com várias imagens vira lista; senão, só a melhor (original, imagem grande ou og:image). */
     fun resolveImages(pageUrl: String, cookie: String): List<String> {
@@ -892,8 +1005,10 @@ object Net {
         return if (scr.size > dom.size * 1.3) scr else dom      // usa a lista do script quando ela é mais completa
     }
 
-    fun pagesFromHtml(html: String, url: String): List<String> =
-        pagesFrom(Jsoup.parse(html, url), url).also { l -> l.forEach { noteRef(it, url) } }
+    fun pagesFromHtml(html: String, url: String): List<String> {
+        val d = Jsoup.parse(html, url)
+        return (readerPages(d, url, "") ?: pagesFrom(d, url)).also { l -> l.forEach { noteRef(it, url) } }
+    }
 
     /** Capa da página (og:image, pôster do vídeo, imagem de capa) que realmente abre; null se não achar. */
     fun pageCover(pageUrl: String, cookie: String): String? {
@@ -972,7 +1087,7 @@ object Net {
         }
         val head = scan(pageUrl)
         for (l in expandLinks(head, pageUrl)) { if (l in visited) continue; try { scan(l) } catch (e: Exception) { } }
-        return all.values.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
+        return all.values.sortedWith(compareBy({ it.season }, { it.number == null }, { it.number ?: 0.0 }))
     }
 
     private val issueRx = Regex("(?:^|[^a-z])(?:issues?|edi[cç][aã]o)[\\s._#:/-]*0*\\d+", RegexOption.IGNORE_CASE)
@@ -1047,9 +1162,55 @@ object Net {
             epRx.find(t)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                 ?: epRx.find(h)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                 ?: tailRx.find(h.substringBefore('?'))?.groupValues?.get(1)?.toDoubleOrNull()
+        seasonSplit(clean, cands, pageUrl) { t, h -> num(t, h) }?.let { return it }
         val eps = main.map { a -> val t = a.text().trim(); val h = a.absUrl("href"); Episode(t, h, num(t, h)) }.distinctBy { it.url }
         if (eps.size < 2) return if (loose) looseChapters(clean, pageUrl) else emptyList()
         return eps.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
+    }
+
+    private val seasonHeadRx = listOf(
+        Regex("""^(?:\d{1,2}\s+)?(?:temporada|season)\s*0*(\d{1,2})$""", RegexOption.IGNORE_CASE),
+        Regex("""^0*(\d{1,2})\s*(?:ª|º|a|o)?\s*temporada$""", RegexOption.IGNORE_CASE),
+        Regex("""^0*(\d{1,2})(?:st|nd|rd|th)\s+season$""", RegexOption.IGNORE_CASE))
+
+    /** "Temporada 2", "1 Temporada 1", "Season 2", "2ª temporada", "2nd season" (só o título curto da divisão) -> número da temporada. */
+    private fun seasonOfHeading(text: String): Int? {
+        val t = text.trim().trimEnd(':', '-', '.', ' ')
+        if (t.isEmpty() || t.length > 24) return null
+        for (rx in seasonHeadRx) rx.find(t)?.let { m -> return m.groupValues[1].toIntOrNull()?.takeIf { it in 1..99 } }
+        return null
+    }
+
+    /**
+     * Páginas que dividem a série em temporadas (uma lista de episódios embaixo de cada "Temporada N"): o número do episódio recomeça em cada
+     * temporada, e o agrupamento de sempre pegava só a primeira lista. Aqui a página é lida na ordem em que aparece: cada episódio fica na
+     * última temporada citada antes dele. Devolve null quando não há pelo menos duas temporadas com episódios (aí vale o jeito de sempre).
+     */
+    private fun seasonSplit(clean: Document, cands: List<Element>, pageUrl: String, num: (String, String) -> Double?): List<Episode>? {
+        val isCand = HashSet<Element>(cands)
+        val seasonOf = HashMap<Element, Int>()
+        var cur = 0
+        for (e in clean.allElements) {
+            if (e in isCand) { if (cur > 0) seasonOf[e] = cur; continue }
+            if (e.tagName() == "a") continue
+            val own = e.ownText()
+            if (own.isBlank()) continue
+            seasonOfHeading(own)?.let { cur = it }
+        }
+        val counts = HashMap<Int, Int>()
+        for (a in cands) seasonOf[a]?.let { counts[it] = (counts[it] ?: 0) + 1 }
+        val valid = counts.filter { it.value >= 2 }.keys
+        if (valid.size < 2) return null
+        var use = cands.filter { seasonOf[it] in valid }
+        // só os links da própria série: o endereço dos episódios costuma trazer o nome da série (evita pegar "últimos episódios" de outras)
+        val slug = pageUrl.substringBefore('?').trimEnd('/').substringAfterLast('/').lowercase()
+        if (slug.length >= 5) {
+            val same = use.filter { it.absUrl("href").lowercase().contains(slug) }
+            if (same.size * 2 >= use.size && same.mapNotNull { seasonOf[it] }.toSet().size >= 2) use = same
+        }
+        return use.map { a -> val t = a.text().trim(); val h = a.absUrl("href"); Episode(t, h, num(t, h), seasonOf[a] ?: 0) }
+            .distinctBy { it.url }
+            .sortedWith(compareBy({ it.season }, { it.number == null }, { it.number ?: 0.0 }))
     }
 
     // ---------- análise do site: tipo e conteúdo adulto pelos primeiros resultados ----------
