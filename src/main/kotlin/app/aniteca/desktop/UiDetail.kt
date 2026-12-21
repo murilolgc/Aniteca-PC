@@ -198,7 +198,7 @@ private fun epLabelOf(e: Episode, word: String): String? {
                 }
             }
         }
-        ExtendedFloatingActionButton(onClick = { if (eps.isNotEmpty()) nextEp?.let { m.openEpisode(book, it) } else openUrl(book.pageUrl) },
+        ExtendedFloatingActionButton(onClick = { if (eps.isNotEmpty()) nextEp?.let { m.openEpisode(book, it) } else m.openBook(book) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
             Text("▶  " + (if (started) "Continuar" else "Iniciar"), fontWeight = FontWeight.Bold)
         }

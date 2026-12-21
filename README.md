@@ -2,17 +2,18 @@
 
 Versão de computador (Windows e Linux) do Aniteca. Entra com a **mesma conta** do celular e usa o **mesmo Supabase**: o que você adiciona, favorita ou marca como visto no PC aparece no celular, e o contrário também.
 
-## O que faz (versão 1.2)
+## O que faz (versão 1.3)
 Segue o app do celular, com o tema **Aniteca** (o outro tema, Neo, ainda não existe no PC):
 - **Biblioteca**: Animes/Mangás, séries agrupadas, categorias, filtros, ordem, grade/lista, seleção de várias obras, "Novo", onde você parou e o próximo episódio.
 - **Obra**: episódios/capítulos com temporadas, marcar como visto, favoritar, categorias, editar, abrir no navegador.
+- **Player próprio** (vídeos): toca dentro do app, lembra onde você parou, próximo episódio automático, tela cheia, velocidade, qualidade. Precisa do **VLC** instalado (videolan.org, 64 bits).
 - **Buscar**: a mesma pesquisa do celular, por fonte; abrir uma fonte restringe a busca a ela.
 - **Fontes**: adicionar por link, favoritar, tipo, +18, remover, login no site (só neste PC).
 - **Amigos**: apelido, busca, solicitações, perfil e o que os amigos veem e leem.
 - **Ajustes**: conta, senha, ideias, +18, agrupar semelhantes, bloqueador de anúncios, atualizações.
 - Sincroniza ao abrir, a cada 2 minutos, depois de cada mudança e ao fechar; funciona offline.
 
-Não faz (ainda): baixar, assistir ou ler dentro do app (abre no navegador), pesquisa por navegador invisível (sites que só pesquisam com JavaScript), notas do MyAnimeList/IMDb, importar backup do Aniyomi, tema Neo.
+Não faz (ainda): baixar, ler mangá dentro do app (abre no navegador), pesquisa por navegador invisível (sites que só pesquisam com JavaScript), notas do MyAnimeList/IMDb, importar backup do Aniyomi, tema Neo.
 
 ## Como o PC e o celular se entendem
 Os arquivos `Models.kt`, `Sync.kt`, `Net.kt`, `Social.kt`, `Rel.kt` e `Nsfw.kt` em `src/main/kotlin/app/midiahub` são **cópias exatas** do app Android. `Cloud.kt` é a do Android com um gancho a mais em `exchange`; `AdBlock.kt` e `Guard.kt` são a mesma lógica sem as partes do Android; `Shims.kt` traz `Config` e `Thumbs`. A tela e a lógica do PC ficam em `app/aniteca/desktop`.

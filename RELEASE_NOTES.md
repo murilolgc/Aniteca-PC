@@ -1,4 +1,15 @@
-Aniteca PC 1.2.0
+Aniteca PC 1.3.0
+
+Os vídeos agora tocam dentro do Aniteca, num player próprio, em vez de abrir o link original.
+
+- Player próprio: o app acha o vídeo real da página (como o celular), toca numa tela dentro do app, sem abas nem anúncios do site.
+- Guarda onde você parou (minuto e duração), recomeça de onde parou e marca como visto ao passar de 95%; isso vai para a nuvem e aparece no celular.
+- Passa sozinho para o próximo episódio (6 segundos, dá para cancelar), tela cheia, velocidade, volume, pular 10 segundos e escolha de qualidade.
+- Teclas: espaço pausa, setas pulam e mudam o volume, F tela cheia, M mudo, N próximo, Esc sai.
+- Usa o VLC como motor: é preciso ter o VLC (64 bits, gratuito, videolan.org) instalado no computador. Sem ele, o app avisa e oferece abrir no navegador.
+- Se o app não achar o vídeo de uma página, ele abre a página no navegador, como antes.
+
+Da 1.2.0:
 
 O app de PC agora segue o do celular, com o tema Aniteca.
 

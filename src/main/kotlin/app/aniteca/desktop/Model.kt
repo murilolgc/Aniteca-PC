@@ -19,13 +19,14 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
 import java.io.File
 import java.net.URI
 import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.2.0" }
+object AppInfo { const val VERSION = "1.3.0" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
@@ -36,6 +37,9 @@ data class SearchRow(val source: Source, val hits: List<Hit> = emptyList(), val 
 /** O que a tela de detalhe mostra de uma obra: episódios/capítulos (com temporadas), descrição, tags. */
 data class DetailState(val loading: Boolean = false, val loaded: Boolean = false, val eps: List<Episode> = emptyList(),
     val desc: String = "", val tags: List<Tag> = emptyList(), val author: String? = null, val error: String? = null)
+
+/** Um vídeo pronto para tocar no player do app: as versões achadas (qualidades), de onde recomeçar e a quem pertence o progresso. */
+class PlayReq(val book: Item, val ep: Episode?, val title: String, val url: String, val variants: List<Net.VVar>, val startMs: Long)
 
 /** Estado do app: login, biblioteca (mesmo formato do celular), busca, amizades e sincronização. */
 class Model(private val scope: CoroutineScope) {
@@ -89,6 +93,13 @@ class Model(private val scope: CoroutineScope) {
     var newOnly by mutableStateOf(false)
     var selection by mutableStateOf<Set<String>>(emptySet())
     var checking by mutableStateOf(false)
+
+    // ---- player próprio ----
+    var playing by mutableStateOf<PlayReq?>(null)
+    var playLoading by mutableStateOf("")
+    var vlcMissing by mutableStateOf(false)
+    var fullscreen by mutableStateOf(false)
+    private var vlcOk: Boolean? = null
 
     // ---- busca ----
     var sQuery by mutableStateOf("")
@@ -535,11 +546,80 @@ class Model(private val scope: CoroutineScope) {
         if (done) acknowledgeNew(book)
     }
 
-    /** Abre o episódio/capítulo no navegador e anota que você abriu (o celular mostra onde você parou). */
-    fun openEpisode(book: Item, ep: Episode) {
-        openUrl(ep.url)
-        mutate { l -> withProgress(l, listOf(ep.url), System.currentTimeMillis()) { old -> old.copy(parent = book.pageUrl, label = epName(ep).ifBlank { old.label }) } }
+    /** Abre no navegador e anota que você abriu (o celular mostra onde você parou). Para vídeo, o app toca no player próprio ([play]). */
+    fun browserOpen(book: Item, ep: Episode?) {
+        openUrl(ep?.url ?: book.pageUrl)
+        val url = ep?.url ?: book.pageUrl
+        mutate { l -> withProgress(l, listOf(url), System.currentTimeMillis()) { old ->
+            old.copy(parent = if (ep != null) book.pageUrl else old.parent, label = ep?.let { epName(it) } ?: old.label) } }
         acknowledgeNew(book)
+    }
+
+    /** Episódio/capítulo: vídeo toca dentro do app; quadrinho abre no navegador. */
+    fun openEpisode(book: Item, ep: Episode) { if (book.kind.noImage() == Kind.VIDEO) play(book, ep) else browserOpen(book, ep) }
+
+    /** Obra sem lista de episódios: a própria página é o vídeo. */
+    fun openBook(book: Item) { if (book.kind.noImage() == Kind.VIDEO) play(book, null) else browserOpen(book, null) }
+
+    // ------------------------------------------------------------------ player próprio (VLC)
+    private suspend fun vlcAvailable(): Boolean {
+        vlcOk?.let { return it }
+        val ok = withContext(Dispatchers.IO) { try { NativeDiscovery().discover() } catch (e: Throwable) { false } }
+        vlcOk = ok
+        return ok
+    }
+
+    /** Acha o endereço real do vídeo da página (como o player do celular) e toca dentro do app. Sem VLC ou sem achar o vídeo, avisa ou abre no navegador. */
+    fun play(book: Item, ep: Episode?) {
+        if (playLoading.isNotEmpty() || playing != null) return
+        val url = ep?.url ?: book.pageUrl
+        val title = if (ep != null) book.title + " · " + epName(ep) else book.title
+        scope.launch {
+            try {
+                playLoading = "Procurando o vídeo…"
+                if (!vlcAvailable()) { vlcMissing = true; return@launch }
+                val ck = cookieFor(url)
+                var urls = withContext(Dispatchers.IO) { try { Net.resolveVideos(url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
+                if (urls.isEmpty()) { delay(1200); urls = withContext(Dispatchers.IO) { try { Net.resolveVideos(url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } } }
+                val vs = if (urls.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+                    try { Net.variants(urls.filter { !it.contains(".mpd", true) }, url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
+                val first = Net.pickVariant(vs, 0)
+                if (first == null) { toast("Não consegui achar o vídeo desta página; abri no navegador."); browserOpen(book, ep); return@launch }
+                val ordered = listOf(first) + vs.filter { it !== first }.sortedByDescending { it.height ?: 0 }
+                val old = lib.progress.firstOrNull { it.pageUrl == url }
+                val start = if (old != null && !old.done && old.positionMs > 8000) old.positionMs - 3000 else 0L
+                mutate { l -> withProgress(l, listOf(url), System.currentTimeMillis()) { o ->
+                    o.copy(parent = if (ep != null) book.pageUrl else o.parent, label = ep?.let { epName(it) } ?: o.label) } }
+                acknowledgeNew(book)
+                playing = PlayReq(book, ep, title, url, ordered, start)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { toast("Não consegui tocar: ${e.message}") }
+            finally { playLoading = "" }
+        }
+    }
+
+    fun closePlayer() { playing = null; fullscreen = false }
+
+    /** Guarda onde você parou (minuto e duração); ao passar de 95% conta como visto. Durante a reprodução ([sync] falso) só marca para subir na próxima sincronização. */
+    fun saveProgress(req: PlayReq, pos: Long, dur: Long, ended: Boolean, sync: Boolean) {
+        if (dur <= 0 && !ended) return
+        val done = ended || (dur > 0 && pos >= dur * 95 / 100)
+        mutate(sync = sync) { l -> withProgress(l, listOf(req.url), System.currentTimeMillis()) { old ->
+            old.copy(positionMs = pos.coerceAtLeast(0L), durationMs = if (dur > 0) dur else old.durationMs, done = done || (old.done && pos <= 0L),
+                parent = if (req.ep != null) req.book.pageUrl else old.parent, label = req.ep?.let { epName(it) } ?: old.label) } }
+        if (!sync) unsynced = true
+    }
+
+    fun nextEpisode(req: PlayReq): Episode? {
+        val eps = details[req.book.pageUrl]?.eps ?: return null
+        val i = eps.indexOfFirst { it.url == req.url }
+        return if (i >= 0) eps.getOrNull(i + 1) else null
+    }
+
+    fun playNext(req: PlayReq) {
+        val n = nextEpisode(req) ?: return
+        closePlayer()
+        play(req.book, n)
     }
 
     // ------------------------------------------------------------------ fontes

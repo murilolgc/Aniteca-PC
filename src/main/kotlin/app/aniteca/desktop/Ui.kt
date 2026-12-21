@@ -85,6 +85,12 @@ fun openUrl(u: String) {
     LaunchedEffect(Unit) { while (true) { m.checkUpdate(false); delay(6 * 3_600_000L) } }  // versão nova do app: ao abrir e a cada 6 horas
     LaunchedEffect(Unit) { m.loadNick() }
     val v = m.viewing
+    val pl = m.playing
+    if (pl != null) { PlayerScreen(m, pl); return }   // o player ocupa a janela toda
+    if (m.vlcMissing) AlertDialog({ m.vlcMissing = false }, title = { Text("Falta o VLC") },
+        text = { Text("O player do Aniteca usa o VLC para tocar os vídeos. Instale o VLC (versão 64 bits, gratuito, videolan.org) e abra o Aniteca de novo. Enquanto isso, dá para abrir o vídeo no navegador.") },
+        confirmButton = { TextButton({ m.vlcMissing = false; openUrl("https://www.videolan.org/vlc/") }) { Text("Baixar o VLC") } },
+        dismissButton = { Row { TextButton({ m.vlcMissing = false; v?.let { b -> m.browserOpen(b, null) } }) { Text("Abrir no navegador") }; TextButton({ m.vlcMissing = false }) { Text("Fechar") } } })
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Aniteca", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -111,6 +117,12 @@ fun openUrl(u: String) {
                 m.tab == 2 -> SourcesScreen(m)
                 m.tab == 3 -> FriendsScreen(m)
                 else -> SettingsScreen(m)
+            }
+        }
+        if (m.playLoading.isNotEmpty()) {
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp); Text(m.playLoading, style = MaterialTheme.typography.bodyMedium)
             }
         }
         if (m.toastMsg.isNotBlank()) {

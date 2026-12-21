@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "app.aniteca"
-version = "1.2.0"
+version = "1.3.0"
 
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -19,6 +19,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.17.2")
     implementation("org.json:json:20240303")   // no Android o org.json já vem no sistema; no PC precisa vir junto
+    implementation("uk.co.caprica:vlcj:4.8.3")   // player de vídeo dentro do app (usa o VLC instalado no computador)
 }
 
 compose.desktop {
@@ -27,7 +28,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Aniteca"
-            packageVersion = "1.2.0"
+            packageVersion = "1.3.0"
             description = "Aniteca para PC: busca, biblioteca e progresso sincronizados com o celular"
             vendor = "Aniteca"
             includeAllModules = true
