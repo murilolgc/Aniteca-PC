@@ -82,6 +82,7 @@ import app.midiahub.*
                     FilterChip(k == null, { m.sKind = null }, { Text("Tudo") })
                     FilterChip(k == Kind.VIDEO, { m.sKind = if (k == Kind.VIDEO) null else Kind.VIDEO }, { Text("Animes") })
                     FilterChip(k == Kind.COMIC, { m.sKind = if (k == Kind.COMIC) null else Kind.COMIC }, { Text("Mangás") })
+                    if (Gate.images) FilterChip(k == Kind.IMAGE, { m.sKind = if (k == Kind.IMAGE) null else Kind.IMAGE }, { Text("Imagens") })
                 }
                 if (pool.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item { FilterChip(m.sSources.isEmpty(), { m.sSources = emptySet() }, { Text("Todas as fontes") }) }

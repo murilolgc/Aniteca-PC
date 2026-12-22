@@ -1,3 +1,15 @@
+Aniteca PC 1.5.0
+
+- Novo: leitor de mangá dentro do app, continuando de onde parou (imagens só na conta liberada).
+- Novo: Ideias recebidas nos Ajustes, para a conta do responsável.
+
+Aniteca PC 1.4.0
+
+- Novo: criar conta direto no PC.
+- Novo: no Windows o VLC já vem junto com o app.
+- Novo: ícone do Aniteca no app e nos atalhos.
+- Do celular 0.21.0: reconhecimento dos sites das extensões do Aniyomi, motores para sites em JavaScript, imagem inteira em galerias e Imagens na conta liberada.
+
 Aniteca PC 1.3.1
 
 Ajustes do app e do player, a partir do teste da 1.3.0.

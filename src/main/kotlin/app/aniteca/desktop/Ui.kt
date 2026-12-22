@@ -52,12 +52,15 @@ fun openUrl(u: String) {
 }
 
 @Composable fun App(m: Model) {
-    AnitecaTheme { Surface(Modifier.fillMaxSize()) { if (!m.loggedIn) LoginScreen(m) else MainScreen(m) } }
+    AnitecaTheme { Surface(Modifier.fillMaxSize()) { if (!m.loggedIn) LoginScreen(m) else Box { MainScreen(m); m.reading?.let { ReaderScreen(m, it) } } } }
 }
 
 // ------------------------------------------------------------------ entrar
 @Composable fun LoginScreen(m: Model) {
     var mail by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }
+    var novo by remember { mutableStateOf(false) }; var confirm by remember { mutableStateOf("") }
+    val ok = !m.busy && mail.isNotBlank() && pass.isNotEmpty() && (!novo || (pass.length >= 6 && pass == confirm))
+    val go = { if (ok) m.signIn(mail, pass, novo) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Card(Modifier.width(400.dp)) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -67,13 +70,14 @@ fun openUrl(u: String) {
                 OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Senha") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { m.signIn(mail, pass) }))
+                    keyboardActions = KeyboardActions(onDone = { go() }))
+                if (novo) OutlinedTextField(confirm, { confirm = it }, Modifier.fillMaxWidth(), label = { Text("Repita a senha (mínimo 6 caracteres)") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), isError = confirm.isNotEmpty() && confirm != pass)
                 m.loginError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                Button({ m.signIn(mail, pass) }, Modifier.fillMaxWidth(), enabled = !m.busy && mail.isNotBlank() && pass.isNotEmpty()) {
-                    if (m.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Entrar")
+                Button({ go() }, Modifier.fillMaxWidth(), enabled = ok) {
+                    if (m.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(if (novo) "Criar conta" else "Entrar")
                 }
-                Text("Ainda não tem conta? Crie no app do celular (Ajustes → Conta e nuvem).", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton({ novo = !novo; confirm = "" }) { Text(if (novo) "Já tenho conta" else "Criar uma conta") }
             }
         }
     }

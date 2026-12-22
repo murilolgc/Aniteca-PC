@@ -30,6 +30,15 @@ jobs:
           A=$(grep -oE 'const val VERSION = "[^"]+"' src/main/kotlin/app/aniteca/desktop/Model.kt | cut -d'"' -f2)
           echo "packageVersion=$V  version=$G  AppInfo.VERSION=$A"
           if [ -z "$V" ] || [ "$V" != "$G" ] || [ "$V" != "$A" ]; then echo "::error::Os números de versão não batem (build.gradle.kts packageVersion/version e Model.kt AppInfo.VERSION precisam ser iguais)."; exit 1; fi
+      - name: Baixar o VLC para vir junto (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          U=https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip
+          curl -fsSL --retry 3 -o vlc.zip "$U"
+          echo "$(curl -fsSL "$U.sha256" | cut -d' ' -f1)  vlc.zip" | sha256sum -c -
+          7z x -y vlc.zip > /dev/null
+          mkdir -p resources/windows && mv vlc-3.0.21 resources/windows/vlc
       - name: Gerar o instalador
         run: gradle ${{ matrix.task }} --no-daemon
       - name: Gerar a versão portátil (sem instalar)

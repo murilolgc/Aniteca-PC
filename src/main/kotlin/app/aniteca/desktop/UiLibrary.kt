@@ -62,7 +62,7 @@ import kotlinx.coroutines.withContext
     val lib = m.lib
     val st = lib.settings
     val type = st.libraryType.coerceIn(0, 1)
-    val kind = if (type == 0) Kind.VIDEO else Kind.COMIC
+    val kind = activeKinds().getOrElse(type) { Kind.VIDEO }
     var typeMenu by remember { mutableStateOf(false) }; var filterMenu by remember { mutableStateOf(false) }; var moreMenu by remember { mutableStateOf(false) }
     var newCat by remember { mutableStateOf(false) }; var editCat by remember { mutableStateOf<Category?>(null) }; var delCat by remember { mutableStateOf<String?>(null) }
     var pickCats by remember { mutableStateOf(false) }; var confirmDel by remember { mutableStateOf(false) }
@@ -110,10 +110,10 @@ import kotlinx.coroutines.withContext
             else Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     Row(Modifier.combinedClickable(onClick = { typeMenu = true }).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (type == 0) "Animes" else "Mangás", style = MaterialTheme.typography.headlineSmall); Text(" ▾", style = MaterialTheme.typography.titleMedium)
+                        Text(kindTitle(kind), style = MaterialTheme.typography.headlineSmall); Text(" ▾", style = MaterialTheme.typography.titleMedium)
                     }
                     DropdownMenu(typeMenu, { typeMenu = false }) {
-                        listOf("Animes", "Mangás").forEachIndexed { i, t -> DropdownMenuItem({ Text(t) }, { m.setLibType(i); typeMenu = false }) }
+                        activeKinds().map { kindTitle(it) }.forEachIndexed { i, t -> DropdownMenuItem({ Text(t) }, { m.setLibType(i); typeMenu = false }) }
                     }
                 }
                 if (m.checking) Text("verificando novidades…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

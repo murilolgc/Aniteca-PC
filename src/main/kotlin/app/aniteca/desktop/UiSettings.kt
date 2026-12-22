@@ -83,6 +83,17 @@ import androidx.compose.ui.unit.dp
                     if (ideaMsg.isNotBlank()) Text(ideaMsg, style = MaterialTheme.typography.labelMedium)
                 }
             }
+            if (m.email.trim().lowercase() == "murilolgc@gmail.com") Section("Ideias recebidas") {
+                androidx.compose.runtime.LaunchedEffect(Unit) { m.loadIdeas() }
+                TextButton({ m.loadIdeas() }) { Text("Atualizar") }
+                m.inboxError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (m.inbox.isEmpty() && m.inboxError == null) Text("Nenhuma ideia por enquanto.")
+                m.inbox.forEach { i ->
+                    Text("${i.nick.ifBlank { i.email ?: "Sem apelido" }} · ${i.created_at.take(10)}", style = MaterialTheme.typography.labelMedium)
+                    Text(i.text)
+                    TextButton({ m.removeIdea(i.id) }) { Text("Apagar") }
+                }
+            }
             Section("Atualizações") {
                 Text("Versão instalada: ${AppInfo.VERSION}. O app olha sozinho se há versão nova (ao abrir e a cada 6 horas) e avisa no topo.", style = MaterialTheme.typography.bodyMedium)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

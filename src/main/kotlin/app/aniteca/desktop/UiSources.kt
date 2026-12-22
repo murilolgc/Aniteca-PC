@@ -64,6 +64,7 @@ private fun toggled(s: Source, k: Kind): List<Kind> {
                     FilterChip(forced == null, { forced = null }, { Text("Detectar tipo") })
                     FilterChip(forced == Kind.VIDEO, { forced = Kind.VIDEO }, { Text("Anime") })
                     FilterChip(forced == Kind.COMIC, { forced = Kind.COMIC }, { Text("Mangá") })
+                    if (Gate.images) FilterChip(forced == Kind.IMAGE, { forced = Kind.IMAGE }, { Text("Imagens") })
                     Spacer(Modifier.weight(1f))
                     Button({ m.addSource(url, name, forced); url = ""; name = "" }, enabled = url.isNotBlank() && !m.busy) {
                         if (m.busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("＋ Adicionar")
@@ -84,6 +85,7 @@ private fun toggled(s: Source, k: Kind): List<Kind> {
                     OutlinedButton({ m.editSource(s) { it.copy(favorite = !it.favorite) } }) { Text(if (s.favorite) "★ Favorita" else "☆ Favoritar") }
                     FilterChip(s.has(Kind.VIDEO), { m.setSourceKinds(s, toggled(s, Kind.VIDEO)) }, { Text("Anime") })
                     FilterChip(s.has(Kind.COMIC), { m.setSourceKinds(s, toggled(s, Kind.COMIC)) }, { Text("Mangá") })
+                    if (Gate.images) FilterChip(s.has(Kind.IMAGE), { m.setSourceKinds(s, toggled(s, Kind.IMAGE)) }, { Text("Imagens") })
                     FilterChip(s.adult, { m.editSource(s) { it.copy(adult = !it.adult) } }, { Text("+18") })
                     TextButton({ if (m.hasSiteLogin(s)) m.siteLogout(s) else loginFor = s }) { Text(if (m.hasSiteLogin(s)) "Sair do site" else "🔑 Entrar no site") }
                     TextButton({ openUrl(s.baseUrl) }) { Text("Abrir") }

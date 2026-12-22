@@ -26,7 +26,7 @@ import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.3.1" }
+object AppInfo { const val VERSION = "1.5.0" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
@@ -56,6 +56,7 @@ class Model(private val scope: CoroutineScope) {
         AdBlock.start(Store.dir)
     }
 
+    init { Gate.setEmail(cloud.email) }
     var lib by mutableStateOf((Store.loadLibrary() ?: Library()).migrated().also { AdBlock.protect(it.sources.mapNotNull { s -> hostOf(s.baseUrl) }) })
         private set
     var loggedIn by mutableStateOf(cloud.loggedIn())
@@ -129,6 +130,9 @@ class Model(private val scope: CoroutineScope) {
     }
 
     /** Muda a biblioteca, guarda no computador e (com [sync]) manda para a nuvem em poucos segundos. */
+    /** Releitura única após atualizar (igual ao celular). */
+    private fun rescanOnce() { if (lib.settings.scanVer < SCAN_VER) mutate(sync = false) { it.reanalyze() } }
+
     fun mutate(sync: Boolean = true, f: (Library) -> Library) {
         lib = f(lib); mutations++
         scheduleSave()
@@ -228,18 +232,18 @@ class Model(private val scope: CoroutineScope) {
     }
 
     // ------------------------------------------------------------------ conta
-    fun signIn(mail: String, pass: String) {
+    fun signIn(mail: String, pass: String, signUp: Boolean = false) {
         if (mail.isBlank() || pass.isEmpty() || busy) return
         scope.launch {
             busy = true; loginError = null
-            val err = cloud.auth(mail.trim(), pass, false)
+            val err = cloud.auth(mail.trim(), pass, signUp)
             busy = false
-            if (err == null) { loggedIn = true; email = cloud.email ?: mail.trim(); sync(); loadNick() } else loginError = err
+            if (err == null) { Gate.setEmail(cloud.email ?: mail.trim()); loggedIn = true; email = cloud.email ?: mail.trim(); sync(); loadNick() } else loginError = err
         }
     }
 
     private fun leave() {
-        cloud.logout()
+        cloud.logout(); Gate.setEmail(null)
         secrets.removeWhere { it.startsWith("cookie|") || it.startsWith("cred|") }
         Store.clearAccount()
         syncState = SyncState(); lib = Library(); loggedIn = false; email = ""; nick = null; status = ""; unsynced = false
@@ -388,7 +392,7 @@ class Model(private val scope: CoroutineScope) {
         details = details + (i.pageUrl to (cur ?: DetailState()).copy(loading = true, error = null))
         scope.launch {
             val ck = cookieFor(i.pageUrl)
-            val eps = try { withContext(Dispatchers.IO) { Net.episodes(i.pageUrl, ck, loose = i.kind == Kind.COMIC) } }
+            val eps = try { withContext(Dispatchers.IO) { Net.episodes(i.pageUrl, ck, loose = i.kind != Kind.VIDEO) } }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { null }
             val d = try { withContext(Dispatchers.IO) { Net.details(i.pageUrl, ck) } }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { null }
@@ -477,7 +481,7 @@ class Model(private val scope: CoroutineScope) {
     /** Em segundo plano, olha se as obras têm episódios/capítulos novos (etiqueta "Novo"). Sem [force], só as não olhadas nas últimas 6 horas. */
     fun checkNew(force: Boolean = false) {
         if (checking) return
-        val kind = if (lib.settings.libraryType == 1) Kind.COMIC else Kind.VIDEO
+        val kind = activeKinds().getOrElse(lib.settings.libraryType) { Kind.VIDEO }
         val now = System.currentTimeMillis()
         val targets = lib.items.filter { it.epOf.isEmpty() && it.kind.noImage() == kind && (force || now - it.checkedMs > 6 * 3_600_000L) }
         if (targets.isEmpty()) { if (force) toast("Tudo já está em dia."); return }
@@ -556,10 +560,32 @@ class Model(private val scope: CoroutineScope) {
     }
 
     /** Episódio/capítulo: vídeo toca dentro do app; quadrinho abre no navegador. */
-    fun openEpisode(book: Item, ep: Episode) { if (book.kind.noImage() == Kind.VIDEO) play(book, ep) else browserOpen(book, ep) }
+    fun openEpisode(book: Item, ep: Episode) { if (book.kind.noImage() == Kind.VIDEO) play(book, ep) else read(book, ep) }
 
     /** Obra sem lista de episódios: a própria página é o vídeo. */
-    fun openBook(book: Item) { if (book.kind.noImage() == Kind.VIDEO) play(book, null) else browserOpen(book, null) }
+    fun openBook(book: Item) { if (book.kind.noImage() == Kind.VIDEO) play(book, null) else read(book, null) }
+
+    var reading by mutableStateOf<ReadReq?>(null)
+        private set
+    private fun read(book: Item, ep: Episode?) {
+        reading = ReadReq(book, ep?.url ?: book.pageUrl, ep?.let { epName(it) } ?: book.title, ep)
+        acknowledgeNew(book)
+    }
+    fun closeReader() { reading = null; mutate { it } }   // sincroniza ao sair
+    fun saveReading(r: ReadReq, page: Int, total: Int, end: Boolean) = mutate(sync = false) { l ->
+        withProgress(l, listOf(r.url), System.currentTimeMillis()) { old ->
+            old.copy(pageIndex = page, total = total, done = old.done || end,
+                parent = if (r.ep != null) r.book.pageUrl else old.parent, label = r.ep?.let { epName(it) } ?: old.label)
+        }
+    }
+
+    // ---- ideias recebidas (a nuvem só deixa essa conta ver e apagar) ----
+    var inbox by mutableStateOf<List<Idea>>(emptyList())
+        private set
+    var inboxError by mutableStateOf<String?>(null)
+        private set
+    fun loadIdeas() { scope.launch { val (l, e) = cloud.ideas(); inbox = l; inboxError = e } }
+    fun removeIdea(id: String) { scope.launch { val e = cloud.deleteIdea(id); if (e == null) inbox = inbox.filter { it.id != id } else inboxError = e } }
 
     // ------------------------------------------------------------------ player próprio (VLC)
     private suspend fun vlcAvailable(): Boolean {
@@ -681,4 +707,6 @@ class Model(private val scope: CoroutineScope) {
             pendingDeletes = l.pendingDeletes + "sources|${s.baseUrl}" + urls.map { "items|$it" }) }
         toast("Fonte removida" + (if (urls.isNotEmpty()) " com ${urls.size} item(ns)." else "."))
     }
+
+    init { rescanOnce() }
 }

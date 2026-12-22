@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "app.aniteca"
-version = "1.3.1"
+version = "1.5.0"
 
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -28,16 +28,18 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Aniteca"
-            packageVersion = "1.3.1"
+            packageVersion = "1.5.0"
             description = "Aniteca para PC: busca, biblioteca e progresso sincronizados com o celular"
             vendor = "Aniteca"
             includeAllModules = true
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))   // o VLC entra aqui (resources/windows/vlc)
             windows {
                 menu = true
+                iconFile.set(project.file("icons/aniteca.ico"))
                 shortcut = true
                 upgradeUuid = "6f3b1c52-9a4e-4d0b-8c1e-2a7d5b9e4f10"
             }
-            linux { shortcut = true }
+            linux { shortcut = true; iconFile.set(project.file("icons/aniteca.png")) }
         }
     }
 }

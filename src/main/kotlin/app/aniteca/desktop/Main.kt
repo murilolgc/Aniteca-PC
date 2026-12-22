@@ -9,7 +9,14 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 
-fun main() = application {
+/** Usa o VLC que vem dentro do instalador (Windows); sem ele, o vlcj procura o VLC do sistema. */
+private fun useBundledVlc() {
+    val dir = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "vlc") } ?: return
+    if (!java.io.File(dir, "libvlc.dll").exists()) return
+    listOf("libvlccore", "libvlc").forEach { com.sun.jna.NativeLibrary.addSearchPath(it, dir.absolutePath) }
+}
+
+fun main() = useBundledVlc().let { application {
     val scope = rememberCoroutineScope()
     val model = remember { Model(scope) }
     val state = rememberWindowState(placement = WindowPlacement.Maximized)   // o app abre ocupando a tela toda
@@ -20,7 +27,7 @@ fun main() = application {
         w.open()
         onDispose { w.close() }
     }
-    Window(onCloseRequest = { model.shutdown(); exitApplication() }, title = "Aniteca", state = state) {
+    Window(onCloseRequest = { model.shutdown(); exitApplication() }, title = "Aniteca", state = state, icon = androidx.compose.ui.res.painterResource("aniteca_logo.png")) {
         App(model)
     }
-}
+} }
