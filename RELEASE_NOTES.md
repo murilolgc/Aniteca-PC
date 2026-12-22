@@ -1,4 +1,15 @@
-Aniteca PC 1.3.0
+Aniteca PC 1.3.1
+
+Ajustes do app e do player, a partir do teste da 1.3.0.
+
+- O app agora abre maximizado, ocupando a tela toda.
+- O player abre numa janela própria, sem bordas e sem barra de título, em tela cheia de verdade (cobre até a barra de tarefas), como o YouTube. O botão "Tela cheia" (ou a tecla F) alterna entre a tela cheia e uma janela sem bordas que ocupa a área útil da tela.
+- Os controles e o título somem sozinhos depois de 3 segundos sem mexer o mouse (o ponteiro também) e voltam quando o mouse se mexe ou o vídeo é pausado.
+- O vídeo ocupa o máximo da tela mantendo a proporção original: nada de imagem esticada; sobram só faixas pretas quando o formato do vídeo é diferente do da tela.
+- "Próximo episódio" (botão, tecla N ou passagem automática no fim) agora troca o vídeo dentro do mesmo player, sem fechar nem voltar para a tela da obra. O próximo vídeo é procurado com antecedência, durante o episódio atual.
+- Clique no vídeo pausa/toca e clique duplo alterna a tela cheia. Shift + setas pulam 1 minuto.
+
+Da 1.3.0:
 
 Os vídeos agora tocam dentro do Aniteca, num player próprio, em vez de abrir o link original.
 

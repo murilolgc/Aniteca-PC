@@ -85,8 +85,6 @@ fun openUrl(u: String) {
     LaunchedEffect(Unit) { while (true) { m.checkUpdate(false); delay(6 * 3_600_000L) } }  // versão nova do app: ao abrir e a cada 6 horas
     LaunchedEffect(Unit) { m.loadNick() }
     val v = m.viewing
-    val pl = m.playing
-    if (pl != null) { PlayerScreen(m, pl); return }   // o player ocupa a janela toda
     if (m.vlcMissing) AlertDialog({ m.vlcMissing = false }, title = { Text("Falta o VLC") },
         text = { Text("O player do Aniteca usa o VLC para tocar os vídeos. Instale o VLC (versão 64 bits, gratuito, videolan.org) e abra o Aniteca de novo. Enquanto isso, dá para abrir o vídeo no navegador.") },
         confirmButton = { TextButton({ m.vlcMissing = false; openUrl("https://www.videolan.org/vlc/") }) { Text("Baixar o VLC") } },

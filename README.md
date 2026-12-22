@@ -2,11 +2,11 @@
 
 Versão de computador (Windows e Linux) do Aniteca. Entra com a **mesma conta** do celular e usa o **mesmo Supabase**: o que você adiciona, favorita ou marca como visto no PC aparece no celular, e o contrário também.
 
-## O que faz (versão 1.3)
+## O que faz (versão 1.3.1)
 Segue o app do celular, com o tema **Aniteca** (o outro tema, Neo, ainda não existe no PC):
 - **Biblioteca**: Animes/Mangás, séries agrupadas, categorias, filtros, ordem, grade/lista, seleção de várias obras, "Novo", onde você parou e o próximo episódio.
 - **Obra**: episódios/capítulos com temporadas, marcar como visto, favoritar, categorias, editar, abrir no navegador.
-- **Player próprio** (vídeos): toca dentro do app, lembra onde você parou, próximo episódio automático, tela cheia, velocidade, qualidade. Precisa do **VLC** instalado (videolan.org, 64 bits).
+- **Player próprio** (vídeos): janela sem bordas em tela cheia (como o YouTube), controles que somem sozinhos, vídeo sem esticar, lembra onde você parou, próximo episódio sem sair do player, velocidade, qualidade. Precisa do **VLC** instalado (videolan.org, 64 bits).
 - **Buscar**: a mesma pesquisa do celular, por fonte; abrir uma fonte restringe a busca a ela.
 - **Fontes**: adicionar por link, favoritar, tipo, +18, remover, login no site (só neste PC).
 - **Amigos**: apelido, busca, solicitações, perfil e o que os amigos veem e leem.

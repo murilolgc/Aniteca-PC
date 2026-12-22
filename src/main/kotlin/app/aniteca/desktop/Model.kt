@@ -26,7 +26,7 @@ import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.3.0" }
+object AppInfo { const val VERSION = "1.3.1" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
@@ -569,29 +569,41 @@ class Model(private val scope: CoroutineScope) {
         return ok
     }
 
-    /** Acha o endereço real do vídeo da página (como o player do celular) e toca dentro do app. Sem VLC ou sem achar o vídeo, avisa ou abre no navegador. */
-    fun play(book: Item, ep: Episode?) {
-        if (playLoading.isNotEmpty() || playing != null) return
+    /** Acha o endereço real do vídeo de uma página (como o player do celular) e monta o pedido de reprodução; null se não achou. Não mexe na tela. */
+    suspend fun resolvePlay(book: Item, ep: Episode?): PlayReq? {
         val url = ep?.url ?: book.pageUrl
         val title = if (ep != null) book.title + " · " + epName(ep) else book.title
+        val ck = cookieFor(url)
+        suspend fun find(): List<String> = withContext(Dispatchers.IO) { try { Net.resolveVideos(url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
+        var urls = find()
+        if (urls.isEmpty()) { delay(1200); urls = find() }
+        val vs = if (urls.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+            try { Net.variants(urls.filter { !it.contains(".mpd", true) }, url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
+        val first = Net.pickVariant(vs, 0) ?: return null
+        val ordered = listOf(first) + vs.filter { it !== first }.sortedByDescending { it.height ?: 0 }
+        val old = lib.progress.firstOrNull { it.pageUrl == url }
+        val start = if (old != null && !old.done && old.positionMs > 8000) old.positionMs - 3000 else 0L
+        return PlayReq(book, ep, title, url, ordered, start)
+    }
+
+    /** Anota que você abriu este vídeo (aparece em "Continuar" no celular) e tira a etiqueta "Novo" do que já foi visto. */
+    fun noteOpened(req: PlayReq) {
+        mutate { l -> withProgress(l, listOf(req.url), System.currentTimeMillis()) { o ->
+            o.copy(parent = if (req.ep != null) req.book.pageUrl else o.parent, label = req.ep?.let { epName(it) } ?: o.label) } }
+        acknowledgeNew(req.book)
+    }
+
+    /** Toca dentro do app. Sem VLC avisa; sem achar o vídeo abre a página no navegador. */
+    fun play(book: Item, ep: Episode?) {
+        if (playLoading.isNotEmpty() || playing != null) return
         scope.launch {
             try {
                 playLoading = "Procurando o vídeo…"
                 if (!vlcAvailable()) { vlcMissing = true; return@launch }
-                val ck = cookieFor(url)
-                var urls = withContext(Dispatchers.IO) { try { Net.resolveVideos(url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
-                if (urls.isEmpty()) { delay(1200); urls = withContext(Dispatchers.IO) { try { Net.resolveVideos(url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } } }
-                val vs = if (urls.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
-                    try { Net.variants(urls.filter { !it.contains(".mpd", true) }, url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
-                val first = Net.pickVariant(vs, 0)
-                if (first == null) { toast("Não consegui achar o vídeo desta página; abri no navegador."); browserOpen(book, ep); return@launch }
-                val ordered = listOf(first) + vs.filter { it !== first }.sortedByDescending { it.height ?: 0 }
-                val old = lib.progress.firstOrNull { it.pageUrl == url }
-                val start = if (old != null && !old.done && old.positionMs > 8000) old.positionMs - 3000 else 0L
-                mutate { l -> withProgress(l, listOf(url), System.currentTimeMillis()) { o ->
-                    o.copy(parent = if (ep != null) book.pageUrl else o.parent, label = ep?.let { epName(it) } ?: o.label) } }
-                acknowledgeNew(book)
-                playing = PlayReq(book, ep, title, url, ordered, start)
+                val req = resolvePlay(book, ep)
+                if (req == null) { toast("Não consegui achar o vídeo desta página; abri no navegador."); browserOpen(book, ep); return@launch }
+                noteOpened(req)
+                playing = req
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { toast("Não consegui tocar: ${e.message}") }
             finally { playLoading = "" }
@@ -616,11 +628,6 @@ class Model(private val scope: CoroutineScope) {
         return if (i >= 0) eps.getOrNull(i + 1) else null
     }
 
-    fun playNext(req: PlayReq) {
-        val n = nextEpisode(req) ?: return
-        closePlayer()
-        play(req.book, n)
-    }
 
     // ------------------------------------------------------------------ fontes
     fun addSource(rawUrl: String, name: String, forced: Kind?) {

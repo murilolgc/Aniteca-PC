@@ -1,9 +1,9 @@
 package app.aniteca.desktop
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
@@ -12,10 +12,14 @@ import androidx.compose.ui.window.rememberWindowState
 fun main() = application {
     val scope = rememberCoroutineScope()
     val model = remember { Model(scope) }
-    val state = rememberWindowState(width = 1280.dp, height = 820.dp)
+    val state = rememberWindowState(placement = WindowPlacement.Maximized)   // o app abre ocupando a tela toda
     LaunchedEffect(model.exitRequested) { if (model.exitRequested) exitApplication() }   // fecha sozinho quando o instalador da atualização abre
-    LaunchedEffect(model.fullscreen) { state.placement = if (model.fullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating }   // tela cheia do player
-    LaunchedEffect(state.placement) { val fs = state.placement == WindowPlacement.Fullscreen; if (model.fullscreen != fs) model.fullscreen = fs }
+    // o player é uma janela própria, sem bordas, em tela cheia: existe enquanto houver um vídeo aberto (trocar de episódio não a recria)
+    if (model.playing != null) DisposableEffect(Unit) {
+        val w = PlayerWindow(model, model.playing!!)
+        w.open()
+        onDispose { w.close() }
+    }
     Window(onCloseRequest = { model.shutdown(); exitApplication() }, title = "Aniteca", state = state) {
         App(model)
     }
