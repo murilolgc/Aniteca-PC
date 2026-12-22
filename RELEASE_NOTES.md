@@ -1,3 +1,11 @@
+Aniteca PC 1.9.0
+
+- Nova página do item no formato do site e animações suaves.
+
+Aniteca PC 1.8.0
+
+- Novo: página de Conta e Recomendados no Início.
+
 Aniteca PC 1.7.0
 
 - Animes e Mangás: menus Categorias e Organização, filtro de vistos e ordem aleatória.

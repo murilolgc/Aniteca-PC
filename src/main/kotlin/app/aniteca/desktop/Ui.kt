@@ -99,8 +99,9 @@ fun openUrl(u: String) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val gk = m.groupKey
             when {
-                v != null -> DetailScreen(m, v)
+                v != null -> ItemPage(m, v)
                 m.tab == 5 -> HomeScreen(m)
+                m.tab == 6 -> ProfileScreen(m)
                 gk != null && m.tab == 0 -> GroupScreen(m, gk)
                 m.tab == 0 -> LibraryScreen(m)
                 m.tab == 1 -> SearchScreen(m)

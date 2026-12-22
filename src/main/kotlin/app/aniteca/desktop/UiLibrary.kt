@@ -165,7 +165,7 @@ import kotlinx.coroutines.withContext
                 }
                 else if (st.libraryGrid) LazyVerticalGrid(GridCells.Adaptive(180.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 90.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(m, lib, e.item); is Group -> GroupCard(m, lib, e) } }
+                    items(entries, key = { it.key }) { e -> when (e) { is Single -> Box(hoverZoom()) { LibCard(m, lib, e.item) }; is Group -> Box(hoverZoom()) { GroupCard(m, lib, e) } } }
                 }
                 else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(entries, key = { it.key }) { e -> when (e) { is Single -> LibRow(m, lib, e.item); is Group -> GroupRow(m, lib, e) } }

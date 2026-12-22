@@ -65,7 +65,7 @@ private val Night = Color(0xFF0A0A0A)
                 Box(Modifier.size(32.dp).clip(CircleShape).background(Fire), Alignment.Center) { Text(m.email.take(1).uppercase(), color = Color.Black, fontWeight = FontWeight.Bold) }
             }
             DropdownMenu(menu, { menu = false }) {
-                listOf("Amigos" to 3, "Fontes" to 2, "Configurações" to 4).forEach { (t, tab) -> DropdownMenuItem({ Text(t) }, { menu = false; go(tab) }) }
+                listOf("Conta" to 6, "Amigos" to 3, "Fontes" to 2, "Configurações" to 4).forEach { (t, tab) -> DropdownMenuItem({ Text(t) }, { menu = false; go(tab) }) }
                 DropdownMenuItem({ Text("Sincronizar agora") }, { menu = false; m.sync() })
             }
         }
@@ -75,7 +75,7 @@ private val Night = Color(0xFF0A0A0A)
 private data class Tile(val item: Item, val from: String)
 
 @Composable private fun HomePoster(m: Model, c: Tile, fresh: Boolean, width: Int = 180) {
-    Column(Modifier.width(width.dp)) {
+    Column(Modifier.width(width.dp).then(hoverZoom())) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).clickable { m.openItem(c.item) }) {
             Cover(c.item.thumb, c.item.sourceUrl, c.item.pageUrl, Modifier.fillMaxSize())
             if (fresh) Box(Modifier.padding(8.dp)) { CoverBadge("NOVO", Color(0xFFE8261C), Color.White) }
@@ -103,6 +103,20 @@ private data class Tile(val item: Item, val from: String)
             if (cards.isNotEmpty()) { out += s.name to cards; value = out.toList() }
         }
     }
+    // tags das obras vistas por último → página daquela tag no próprio site
+    val recommended by produceState(emptyList<Tile>(), lib.items.size, lib.progress.size) {
+        val recent = lib.progress.sortedByDescending { it.updatedMs }
+            .mapNotNull { p -> mine.firstOrNull { it.pageUrl == p.parent.ifBlank { p.pageUrl } } }.distinct().take(6)
+        val tags = recent.flatMap { i -> i.tags.map { it to i } }.groupBy { it.first.url }.values.sortedByDescending { it.size }.take(3)
+        val out = mutableListOf<Tile>()
+        for (group in tags) {
+            val (tag, src) = group.first()
+            val hits = withContext(Dispatchers.IO) { try { Net.browse(tag.url, m.cookieFor(tag.url)).hits } catch (e: Exception) { emptyList() } }
+            out += hits.filter { (lib.settings.showAdult || !it.adult) && !m.inLibrary(it.pageUrl) }.take(8)
+                .map { h -> Tile(Item(h.pageUrl, src.sourceUrl, h.title, h.thumb, (h.kind ?: src.kind).noImage(), h.adult || src.adult), "${from(src)}, tag ${tag.name}") }
+            value = out.distinctBy { it.item.pageUrl }
+        }
+    }
     var all by remember { mutableStateOf<Pair<String, List<Tile>>?>(null) }
     all?.let { (title, cards) ->
         Column(Modifier.fillMaxSize().padding(horizontal = 40.dp)) {
@@ -116,10 +130,10 @@ private data class Tile(val item: Item, val from: String)
     }
     val hero = if (watching.isNotEmpty()) watching.map { Tile(it, from(it)) } else sites.flatMap { it.second.take(2) }.take(5)
     val fresh = mine.filter { it.hasNew() }.map { Tile(it, from(it)) }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize().then(fadeIn(Unit)), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
         if (hero.isNotEmpty()) item { Hero(m, hero, watching.isNotEmpty()) }
         else item { Text("Adicione sites em Fontes para ver recomendações aqui.", Modifier.padding(40.dp)) }
-        val rows = listOf("Novos episódios e mangás" to fresh) + sites
+        val rows = listOf("Novos episódios e mangás" to fresh, "Recomendados para você" to recommended) + sites
         items(rows.filter { it.second.isNotEmpty() }, key = { it.first }) { row ->
             Column(Modifier.padding(horizontal = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(row.first, Modifier.clickable { all = row }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
@@ -134,6 +148,8 @@ private data class Tile(val item: Item, val from: String)
     var at by remember { mutableStateOf(0) }
     val i = at % list.size; val c = list[i]
     LaunchedEffect(at, list.size) { delay(7000); at = (i + 1) % list.size }
+    androidx.compose.animation.Crossfade(i, animationSpec = androidx.compose.animation.core.tween(700)) { shown ->
+    val c = list[shown % list.size]
     Box(Modifier.fillMaxWidth().height(440.dp)) {
         Cover(c.item.thumb, c.item.sourceUrl, c.item.pageUrl, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Night, Night.copy(alpha = .85f), Night.copy(alpha = .25f)))))
@@ -149,5 +165,40 @@ private data class Tile(val item: Item, val from: String)
         }
     }
 }
+}
 
 private fun hostLabel(u: String) = u.substringAfter("://").substringBefore('/').removePrefix("www.")
+
+/** Página de Conta: foto (inicial), senha, amigos e as listas do usuário. */
+@Composable fun ProfileScreen(m: Model) {
+    val lib = m.lib
+    val mine = lib.items.filter { lib.visible(it) }
+    val last = lib.progress.sortedByDescending { it.updatedMs }
+    fun itemsOf(done: Boolean) = last.filter { it.done == done }.mapNotNull { p -> mine.firstOrNull { it.pageUrl == p.parent.ifBlank { p.pageUrl } } }.distinct()
+    val going = itemsOf(false)
+    val lists = listOf("Vistos" to itemsOf(true).filter { it !in going }, "Acompanhando" to going, "Favoritos" to mine.filter { it.fav })
+    var pass by remember { mutableStateOf("") }; var msg by remember { mutableStateOf<String?>(null) }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(40.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(112.dp).clip(CircleShape).background(Fire), Alignment.Center) { Text(m.email.take(1).uppercase(), style = MaterialTheme.typography.displayMedium, color = Color.Black) }
+                Text(m.email.substringBefore('@'), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
+                Text(m.email, color = Color.Gray)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton({ m.tab = 3 }) { Text("Amizades") }
+                    OutlinedButton({ m.signOut() }) { Text("Sair da conta") }
+                }
+                OutlinedTextField(pass, { pass = it }, label = { Text("Nova senha (mínimo 6)") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                Button({ m.changePassword(pass) { e -> msg = e ?: "Senha alterada."; if (e == null) pass = "" } }, enabled = pass.length >= 6 && !m.busy) { Text("Mudar senha") }
+                msg?.let { Text(it) }
+            }
+        }
+        items(lists, key = { it.first }) { (title, list) ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("$title (${list.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                if (list.isEmpty()) Text("Nada por aqui ainda.", color = Color.Gray)
+                else FireRow { items(list.size) { HomePoster(m, Tile(list[it], hostLabel(list[it].sourceUrl)), false) } }
+            }
+        }
+    }
+}
