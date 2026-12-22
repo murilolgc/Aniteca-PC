@@ -9,10 +9,12 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 
+fun bundledVlc(): java.io.File? = System.getProperty("compose.application.resources.dir")
+    ?.let { java.io.File(it, "vlc") }?.takeIf { java.io.File(it, "libvlc.dll").exists() }
+
 /** Usa o VLC que vem dentro do instalador (Windows); sem ele, o vlcj procura o VLC do sistema. */
 private fun useBundledVlc() {
-    val dir = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "vlc") } ?: return
-    if (!java.io.File(dir, "libvlc.dll").exists()) return
+    val dir = bundledVlc() ?: return
     listOf("libvlccore", "libvlc").forEach { com.sun.jna.NativeLibrary.addSearchPath(it, dir.absolutePath) }
 }
 

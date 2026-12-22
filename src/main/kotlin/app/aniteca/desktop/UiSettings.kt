@@ -111,17 +111,20 @@ import androidx.compose.ui.unit.dp
     }
     if (nickDlg) NickDialog(m) { nickDlg = false }
     if (passDlg) {
-        var p1 by remember { mutableStateOf("") }; var p2 by remember { mutableStateOf("") }; var err by remember { mutableStateOf<String?>(null) }
+        var p1 by remember { mutableStateOf("") }; var proof by remember { mutableStateOf("") }; var byCode by remember { mutableStateOf(false) }; var p2 by remember { mutableStateOf("") }; var err by remember { mutableStateOf<String?>(null) }
         AlertDialog({ passDlg = false }, title = { Text("Trocar a senha") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(proof, { proof = it }, label = { Text(if (byCode) "Código recebido no e-mail" else "Senha atual") }, singleLine = true,
+                    visualTransformation = if (byCode) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation())
+                TextButton({ byCode = true; proof = ""; m.sendPasswordCode { e -> err = e ?: "Código enviado para o seu e-mail." } }) { Text(if (byCode) "Reenviar código" else "Confirmar com código por e-mail") }
                 OutlinedTextField(p1, { p1 = it }, label = { Text("Senha nova") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 OutlinedTextField(p2, { p2 = it }, label = { Text("Repita a senha nova") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium) }
             } },
             confirmButton = { TextButton({
                 if (p1 != p2) err = "As senhas não são iguais." else if (p1.length < 6) err = "Use pelo menos 6 caracteres."
-                else m.changePassword(p1) { e -> if (e == null) { passDlg = false; m.toast("Senha trocada ✓") } else err = e }
-            }, enabled = p1.isNotEmpty() && !m.busy) { Text("Trocar") } },
+                else m.changePasswordChecked(proof, byCode, p1) { e -> if (e == null) { passDlg = false; m.toast("Senha trocada ✓") } else err = e }
+            }, enabled = proof.isNotBlank() && p1.isNotEmpty() && !m.busy) { Text("Trocar") } },
             dismissButton = { TextButton({ passDlg = false }) { Text("Cancelar") } })
     }
 }

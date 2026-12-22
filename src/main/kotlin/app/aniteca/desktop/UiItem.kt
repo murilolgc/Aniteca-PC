@@ -37,11 +37,7 @@ import app.midiahub.*
 
 /** Página de um item no formato do site: capa grande, informações e episódios em grade. */
 @Composable fun ItemPage(m: Model, book0: Item) {
-    var more by remember(book0.pageUrl) { mutableStateOf(false) }
-    if (more) {
-        Column { TextButton({ more = false }) { Text("← Página do item") }; DetailScreen(m, book0) }
-        return
-    }
+    var dots by remember { mutableStateOf(false) }
     val lib = m.lib
     val libItem = lib.items.firstOrNull { it.pageUrl == book0.pageUrl }
     val book = libItem ?: book0
@@ -69,7 +65,20 @@ import app.midiahub.*
                             if (libItem == null) IconButton({ m.addItem(book, emptyList()) }) { Icon(Icons.Outlined.Add, "Adicionar à biblioteca", tint = Color.White) }
                             else IconButton({ m.toggleFav(book) }) { Icon(if (book.fav) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, "Favorito", tint = Color.White) }
                             IconButton({ openUrl(book.pageUrl) }) { Icon(Icons.Outlined.OpenInNew, "Abrir no navegador", tint = Color.White) }
-                            IconButton({ more = true }) { Icon(Icons.Outlined.MoreHoriz, "Mais opções", tint = Color.White) }
+                            Box {
+                                IconButton({ dots = true }) { Icon(Icons.Outlined.MoreHoriz, "Mais opções", tint = Color.White) }
+                                DropdownMenu(dots, { dots = false }) {
+                                    DropdownMenuItem({ Text("Atualizar ${if (video) "episódios" else "capítulos"}") }, { dots = false; m.loadDetail(book, true) })
+                                    if (libItem != null) {
+                                        lib.categories.forEach { c ->
+                                            val on = c.name in book.categories
+                                            DropdownMenuItem({ Text((if (on) "☑ " else "☐ ") + c.name) }, { m.setCategories(setOf(book.pageUrl), if (on) book.categories - c.name else book.categories + c.name) })
+                                        }
+                                        DropdownMenuItem({ Text(if (book.adult) "Tirar marca NSFW" else "Marcar como NSFW") }, { dots = false; m.toggleItemAdult(book) })
+                                        DropdownMenuItem({ Text("Remover da biblioteca") }, { dots = false; m.removeItems(setOf(book.pageUrl)); m.closeItem() })
+                                    }
+                                }
+                            }
                         }
                         Button({ val n = next; if (n != null) m.openEpisode(book, n) else m.play(book, null) }, Modifier.fillMaxWidth(), enabled = next != null || (video && d != null),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {

@@ -2,7 +2,7 @@
 
 Versão de computador (Windows e Linux) do Aniteca. Entra com a **mesma conta** do celular e usa o **mesmo Supabase**: o que você adiciona, favorita ou marca como visto no PC aparece no celular, e o contrário também.
 
-## O que faz (versão 1.9.0)
+## O que faz (versão 1.12.0)
 Segue o app do celular, com o tema **Aniteca** (o outro tema, Neo, ainda não existe no PC):
 - **Biblioteca**: Animes/Mangás, séries agrupadas, categorias, filtros, ordem, grade/lista, seleção de várias obras, "Novo", onde você parou e o próximo episódio.
 - **Obra**: episódios/capítulos com temporadas, marcar como visto, favoritar, categorias, editar, abrir no navegador.

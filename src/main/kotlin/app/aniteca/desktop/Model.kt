@@ -26,7 +26,7 @@ import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.9.0" }
+object AppInfo { const val VERSION = "1.12.0" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
@@ -265,6 +265,17 @@ class Model(private val scope: CoroutineScope) {
         }
     }
 
+    fun shareAvatar(e: String, c: Long) { scope.launch { cloud.setAvatar(e, c) } }
+    fun sendPasswordCode(done: (String?) -> Unit) { scope.launch { done(cloud.sendCode(email)) } }
+    /** Só troca depois de conferir a senha atual ou o código do e-mail. */
+    fun changePasswordChecked(proof: String, byCode: Boolean, p: String, done: (String?) -> Unit) {
+        scope.launch {
+            busy = true
+            val wrong = if (byCode) cloud.checkCode(email, proof) else cloud.auth(email, proof, false)
+            busy = false
+            if (wrong != null) done(wrong) else changePassword(p, done)
+        }
+    }
     fun changePassword(p: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = cloud.changePassword(p); busy = false; done(e) } }
     fun sendIdea(text: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = cloud.sendIdea(text.trim()); busy = false; done(e) } }
 
@@ -592,7 +603,7 @@ class Model(private val scope: CoroutineScope) {
     // ------------------------------------------------------------------ player próprio (VLC)
     private suspend fun vlcAvailable(): Boolean {
         vlcOk?.let { return it }
-        val ok = withContext(Dispatchers.IO) { try { NativeDiscovery().discover() } catch (e: Throwable) { false } }
+        val ok = withContext(Dispatchers.IO) { try { bundledVlc() != null || NativeDiscovery().discover() } catch (e: Throwable) { false } }
         vlcOk = ok
         return ok
     }
@@ -602,7 +613,7 @@ class Model(private val scope: CoroutineScope) {
         val url = ep?.url ?: book.pageUrl
         val title = if (ep != null) book.title + " · " + epName(ep) else book.title
         val ck = cookieFor(url)
-        suspend fun find(): List<String> = withContext(Dispatchers.IO) { try { Net.resolveVideos(url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
+        suspend fun find(): List<String> = withContext(Dispatchers.IO) { try { Sniffer.videos(url, ck) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
         var urls = find()
         if (urls.isEmpty()) { delay(1200); urls = find() }
         val vs = if (urls.isEmpty()) emptyList() else withContext(Dispatchers.IO) {

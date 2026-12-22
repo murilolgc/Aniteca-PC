@@ -1,6 +1,7 @@
 package app.aniteca.desktop
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.midiahub.*
 import kotlinx.coroutines.*
 
@@ -26,7 +28,7 @@ private val Night = Color(0xFF0A0A0A)
 /** Lista horizontal com setas sobre um degradê; cada seta só aparece se houver itens daquele lado. */
 @Composable fun FireRow(horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(16.dp), content: LazyListScope.() -> Unit) {
     val state = rememberLazyListState(); val scope = rememberCoroutineScope()
-    fun move(dir: Int) { scope.launch { state.scroll { scrollBy(dir * state.layoutInfo.viewportSize.width * 0.8f) } } }
+    fun move(dir: Int) { scope.launch { state.animateScrollBy(dir * state.layoutInfo.viewportSize.width * 0.8f, androidx.compose.animation.core.tween(600, easing = androidx.compose.animation.core.FastOutSlowInEasing)) } }
     Box {
         LazyRow(Modifier.fillMaxWidth(), state, horizontalArrangement = horizontalArrangement, content = content)
         @Composable fun Arrow(left: Boolean) = Box(Modifier.matchParentSize(), contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd) {
@@ -62,9 +64,10 @@ private val Night = Color(0xFF0A0A0A)
         }
         Box {
             IconButton({ menu = true }) {
-                Box(Modifier.size(32.dp).clip(CircleShape).background(Fire), Alignment.Center) { Text(m.email.take(1).uppercase(), color = Color.Black, fontWeight = FontWeight.Bold) }
+                MyAvatar(m, 32)
             }
             DropdownMenu(menu, { menu = false }) {
+                if (isAdmin(m)) Text("ADM", Modifier.padding(horizontal = 16.dp), color = Color(0xFFFF8A1F), fontWeight = FontWeight.Bold)
                 listOf("Conta" to 6, "Amigos" to 3, "Fontes" to 2, "Configurações" to 4).forEach { (t, tab) -> DropdownMenuItem({ Text(t) }, { menu = false; go(tab) }) }
                 DropdownMenuItem({ Text("Sincronizar agora") }, { menu = false; m.sync() })
             }
@@ -128,10 +131,10 @@ private data class Tile(val item: Item, val from: String)
         }
         return
     }
-    val hero = if (watching.isNotEmpty()) watching.map { Tile(it, from(it)) } else sites.flatMap { it.second.take(2) }.take(5)
+    val hero = (watching.map { Tile(it, from(it)) } + sites.flatMap { it.second.take(2) } + mine.map { Tile(it, from(it)) }).distinctBy { it.item.pageUrl }.take(5)
     val fresh = mine.filter { it.hasNew() }.map { Tile(it, from(it)) }
     LazyColumn(Modifier.fillMaxSize().then(fadeIn(Unit)), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-        if (hero.isNotEmpty()) item { Hero(m, hero, watching.isNotEmpty()) }
+        if (hero.isNotEmpty()) item { Hero(m, hero, watching.map { it.pageUrl }.toSet()) }
         else item { Text("Adicione sites em Fontes para ver recomendações aqui.", Modifier.padding(40.dp)) }
         val rows = listOf("Novos episódios e mangás" to fresh, "Recomendados para você" to recommended) + sites
         items(rows.filter { it.second.isNotEmpty() }, key = { it.first }) { row ->
@@ -144,7 +147,7 @@ private data class Tile(val item: Item, val from: String)
 }
 
 /** Destaque que passa sozinho: a capa ampliada ao fundo, com as informações à esquerda. */
-@Composable private fun Hero(m: Model, list: List<Tile>, watching: Boolean) {
+@Composable private fun Hero(m: Model, list: List<Tile>, watching: Set<String>) {
     var at by remember { mutableStateOf(0) }
     val i = at % list.size; val c = list[i]
     LaunchedEffect(at, list.size) { delay(7000); at = (i + 1) % list.size }
@@ -157,7 +160,7 @@ private data class Tile(val item: Item, val from: String)
         Cover(c.item.thumb, c.item.sourceUrl, c.item.pageUrl, Modifier.align(Alignment.CenterEnd).padding(end = 72.dp).size(240.dp, 360.dp).clip(RoundedCornerShape(16.dp)))
         Column(Modifier.align(Alignment.CenterStart).padding(start = 40.dp).width(520.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(c.item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
-            Text(if (watching) "Você está acompanhando. Fonte: ${c.from}" else "Recomendado de ${c.from}", color = Color.LightGray)
+            Text(if (c.item.pageUrl in watching) "Você está acompanhando. Fonte: ${c.from}" else if (m.inLibrary(c.item.pageUrl)) "Da sua biblioteca. Fonte: ${c.from}" else "Recomendado de ${c.from}", color = Color.LightGray)
             Button({ m.openItem(c.item) }, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                 Icon(Icons.Outlined.PlayArrow, null); Text(if (c.item.kind == Kind.VIDEO) "Assistir" else "Ler")
             }
@@ -177,20 +180,29 @@ private fun hostLabel(u: String) = u.substringAfter("://").substringBefore('/').
     fun itemsOf(done: Boolean) = last.filter { it.done == done }.mapNotNull { p -> mine.firstOrNull { it.pageUrl == p.parent.ifBlank { p.pageUrl } } }.distinct()
     val going = itemsOf(false)
     val lists = listOf("Vistos" to itemsOf(true).filter { it !in going }, "Acompanhando" to going, "Favoritos" to mine.filter { it.fav })
-    var pass by remember { mutableStateOf("") }; var msg by remember { mutableStateOf<String?>(null) }
+    var pick by remember { mutableStateOf(false) }
+    if (pick) AlertDialog({ pick = false }, title = { Text("Escolha seu ícone") }, confirmButton = { TextButton({ pick = false }) { Text("Pronto") } },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton({ Avatar.pickImage(m.email) }) { Text("Usar uma imagem do computador") }
+            listOf("🔥 🐉 ⚔ 🌙 ⭐", "🦊 🐺 👻 🎭 🍥").forEach { line -> Row { line.split(" ").forEach { e -> TextButton({ Avatar.save(m, e, Avatar.color) }) { Text(e, style = MaterialTheme.typography.headlineSmall) } } } }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(0xFFFF7A18, 0xFFE8261C, 0xFFFFD23F, 0xFF7E57C2, 0xFF2E7D32, 0xFF424242).forEach { c ->
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(Color(c)).clickable { Avatar.save(m, Avatar.emoji, c) }) }
+            }
+        } })
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(40.dp)) {
+        if (isAdmin(m)) item { Surface(color = Color(0xFFE8261C), shape = RoundedCornerShape(8.dp)) { Text("ADM", Modifier.padding(12.dp, 4.dp), color = Color.White, fontWeight = FontWeight.Bold) } }
         item {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(112.dp).clip(CircleShape).background(Fire), Alignment.Center) { Text(m.email.take(1).uppercase(), style = MaterialTheme.typography.displayMedium, color = Color.Black) }
+                Box(Modifier.clip(CircleShape).clickable { pick = true }) { MyAvatar(m, 112) }
+                TextButton({ pick = true }) { Text("Mudar ícone") }
                 Text(m.email.substringBefore('@'), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
                 Text(m.email, color = Color.Gray)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton({ m.tab = 3 }) { Text("Amizades") }
+                    OutlinedButton({ m.tab = 4 }) { Text("Configurações") }
                     OutlinedButton({ m.signOut() }) { Text("Sair da conta") }
                 }
-                OutlinedTextField(pass, { pass = it }, label = { Text("Nova senha (mínimo 6)") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-                Button({ m.changePassword(pass) { e -> msg = e ?: "Senha alterada."; if (e == null) pass = "" } }, enabled = pass.length >= 6 && !m.busy) { Text("Mudar senha") }
-                msg?.let { Text(it) }
             }
         }
         items(lists, key = { it.first }) { (title, list) ->
@@ -200,5 +212,46 @@ private fun hostLabel(u: String) = u.substringAfter("://").substringBefore('/').
                 else FireRow { items(list.size) { HomePoster(m, Tile(list[it], hostLabel(list[it].sourceUrl)), false) } }
             }
         }
+    }
+}
+
+fun isAdmin(m: Model) = m.email.trim().equals("murilolgc@gmail.com", ignoreCase = true)
+
+/** Ícone do perfil: guardado neste PC por conta e enviado ao perfil, para os amigos verem. */
+object Avatar {
+    private val prefs = java.util.prefs.Preferences.userRoot().node("aniteca")
+    var emoji by mutableStateOf("")
+    var image by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    private fun file(mail: String) = java.io.File(System.getProperty("user.home"), ".aniteca/avatar_${mail.hashCode()}.png")
+    /** Escolhe um arquivo, recorta em quadrado e guarda em 256 px neste PC. */
+    fun pickImage(mail: String) {
+        val d = java.awt.FileDialog(null as java.awt.Frame?, "Escolha a imagem (PNG ou JPG)"); d.isVisible = true
+        val name = d.file ?: return
+        try {
+            val src = javax.imageio.ImageIO.read(java.io.File(d.directory, name)) ?: return
+            val side = minOf(src.width, src.height)
+            val out = java.awt.image.BufferedImage(256, 256, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            val g = out.createGraphics()
+            g.drawImage(src.getSubimage((src.width - side) / 2, (src.height - side) / 2, side, side).getScaledInstance(256, 256, java.awt.Image.SCALE_SMOOTH), 0, 0, null); g.dispose()
+            file(mail).parentFile.mkdirs(); javax.imageio.ImageIO.write(out, "png", file(mail)); load(mail)
+        } catch (e: Exception) { }
+    }
+    fun clearImage(mail: String) { file(mail).delete(); image = null }
+    var color by mutableStateOf(0xFFFF7A18)
+    fun load(mail: String) {
+        image = file(mail).takeIf { it.exists() }?.let { f -> try { f.inputStream().use { androidx.compose.ui.res.loadImageBitmap(it) } } catch (e: Exception) { null } }
+        emoji = prefs.get("emoji:$mail", ""); color = prefs.getLong("color:$mail", 0xFFFF7A18)
+    }
+    fun save(m: Model, e: String, c: Long) {
+        clearImage(m.email); emoji = e; color = c; prefs.put("emoji:${m.email}", e); prefs.putLong("color:${m.email}", c); m.shareAvatar(e, c)
+    }
+}
+
+@Composable fun MyAvatar(m: Model, size: Int) {
+    LaunchedEffect(m.email) { Avatar.load(m.email) }
+    Box(Modifier.size(size.dp).clip(CircleShape).background(Color(Avatar.color)), Alignment.Center) {
+        val img = Avatar.image
+        if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Text(Avatar.emoji.ifBlank { m.email.take(1).uppercase() }, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = (size * 0.45f).sp)
     }
 }

@@ -141,7 +141,7 @@ object Net {
     }
 
     private fun profileCount(origin: String) = Engines.profile(origin)?.search?.size ?: 0
-    fun discoverSearch(base: String, cookie: String): String? = try { if (Social.handles(base)) Social.searchTemplate(base) else discoverSearchTemplates(base, cookie).firstOrNull() } catch (e: Exception) { null }
+    fun discoverSearch(base: String, cookie: String): String? = try { if (MangaDash.handles(base)) "https://mangadash.net/mangas?q={q}" else if (Social.handles(base)) Social.searchTemplate(base) else discoverSearchTemplates(base, cookie).firstOrNull() } catch (e: Exception) { null }
 
     /**
      * Pesquisa usando a busca do site. Se o modelo guardado não devolver nada parecido com o que você digitou,
@@ -306,6 +306,7 @@ object Net {
     }
 
     fun page(url: String, cookie: String): PageResult {
+        if (MangaDash.handles(url)) return MangaDash.page(url)
         Social.page(url)?.let { return it }   // Reddit, X e TikTok têm leitor próprio
         Engines.page(url)?.let { return it }  // Hitomi e Nozomi (sites montados por JavaScript) têm motor próprio
         val d = html(url, cookie)
@@ -331,7 +332,8 @@ object Net {
         if (Social.handles(url) || Engines.handles(url)) p else if (p.next == null && p.hits.isNotEmpty()) p.copy(next = guessNext(url, p.hits, cookie)) else p
     fun pageG(url: String, cookie: String): PageResult = finish(url, page(url, cookie), cookie)
 
-    fun search(template: String, q: String, cookie: String): PageResult = pageG(template.replace("{q}", URLEncoder.encode(q, "UTF-8")), cookie)
+    fun search(template: String, q: String, cookie: String): PageResult = pageG(
+        (if (MangaDash.handles(template)) "https://mangadash.net/mangas?q={q}" else template).replace("{q}", URLEncoder.encode(q, "UTF-8")), cookie)
     /** Abre uma página de listagem (categoria). */
     fun browse(url: String, cookie: String): PageResult = pageG(url, cookie)
 
@@ -1079,6 +1081,7 @@ object Net {
 
     /** Varre TODAS as páginas de episódios que o site oferece (segue o "próxima página" e os links "Ver tudo" até não aparecer episódio novo). */
     fun episodes(pageUrl: String, cookie: String, loose: Boolean = false): List<Episode> {
+        if (MangaDash.handles(pageUrl)) return MangaDash.chapters(pageUrl)
         val all = LinkedHashMap<String, Episode>(); val visited = HashSet<String>()
         fun scan(start: String): Document {
             var d = html(start, cookie); var url = start; visited.add(start)

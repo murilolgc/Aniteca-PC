@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "app.aniteca"
-version = "1.9.0"
+version = "1.12.0"
 
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -29,7 +29,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Aniteca"
-            packageVersion = "1.9.0"
+            packageVersion = "1.12.0"
             description = "Aniteca para PC: busca, biblioteca e progresso sincronizados com o celular"
             vendor = "Aniteca"
             includeAllModules = true

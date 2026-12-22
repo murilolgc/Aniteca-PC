@@ -1,3 +1,15 @@
+Aniteca PC 1.12.0
+
+- MangáDash com leitor próprio: busca, listagem e capítulos.
+
+Aniteca PC 1.11.0
+
+- Imagem de perfil, menu nos três pontinhos, correção do VLC embutido e tentativa de player para o AnimesDigital.
+
+Aniteca PC 1.10.0
+
+- Ícone do perfil, listas com animação, destaque rotativo, troca de senha com confirmação e tag ADM.
+
 Aniteca PC 1.9.0
 
 - Nova página do item no formato do site e animações suaves.

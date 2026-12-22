@@ -131,6 +131,20 @@ class Cloud(private val secrets: SecretStore) {
         } catch (e: java.io.IOException) { "Sem conexão com a nuvem." } catch (e: Exception) { "Erro: ${e.message}" }
     }
 
+    /** Manda um código de confirmação para o e-mail (o modelo "Magic Link" do Supabase precisa ter {{ .Token }}). */
+    suspend fun sendCode(mail: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val r = raw("POST", "/auth/v1/otp", buildJsonObject { put("email", mail.trim()); put("create_user", false) }.toString(), null)
+            if (r.first in 200..299) null else friendly(errText(r))
+        } catch (e: Exception) { "Não consegui enviar o código." }
+    }
+    suspend fun checkCode(mail: String, code: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val r = raw("POST", "/auth/v1/verify", buildJsonObject { put("type", "email"); put("email", mail.trim()); put("token", code.trim()) }.toString(), null)
+            if (r.first in 200..299) { store(json.parseToJsonElement(r.second).jsonObject); null } else "Código errado ou vencido."
+        } catch (e: Exception) { "Não consegui conferir o código." }
+    }
+
     /** Retorna mensagem de erro ou null se deu certo. */
     suspend fun auth(mail: String, pass: String, signUp: Boolean): String? = withContext(Dispatchers.IO) {
         try {
