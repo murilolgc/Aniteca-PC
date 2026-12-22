@@ -1,5 +1,6 @@
 package app.aniteca.desktop
 
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,7 +87,18 @@ import kotlinx.coroutines.withContext
     val cl by produceState(emptyMap<String, String>(), pool, st.groupSimilar) {
         value = if (st.groupSimilar) withContext(Dispatchers.Default) { Similar.cluster(pool) } else emptyMap()
     }
-    val entries = remember(base, lib.progress, st.librarySort, st.groupSimilar, cl) { buildEntries(lib, base, st.librarySort, true, cl) }
+    val seen = remember(lib.progress) { lib.progress.flatMap { listOf(it.pageUrl, it.parent) }.toSet() }
+    val entries = remember(base, lib.progress, st.librarySort, st.groupSimilar, cl, m.seenFilter, m.shuffleSeed) {
+        val shown = base.filter { m.seenFilter == 0 || (it.pageUrl in seen) == (m.seenFilter == 1) }
+        val list = buildEntries(lib, shown, st.librarySort, true, cl)
+        fun wasSeen(e: Entry) = when (e) { is Single -> e.item.pageUrl in seen; is Group -> e.items.any { it.pageUrl in seen } }
+        when (st.librarySort) {
+            "SEEN" -> list.sortedByDescending { wasSeen(it) }
+            "UNSEEN" -> list.sortedBy { wasSeen(it) }
+            "RANDOM" -> list.shuffled(kotlin.random.Random(m.shuffleSeed))
+            else -> list
+        }
+    }
     val hasFav = remember(pool) { pool.any { it.fav } }
     val hasNone = remember(pool, lib.categories) { pool.any { !lib.isAdult(it) && it.categories.isEmpty() } }
     val cats = lib.categories.filter { (st.showAdult || !it.nsfw) && (it.kind == null || it.kind == kind) }
@@ -107,60 +119,42 @@ import kotlinx.coroutines.withContext
                 OutlinedTextField(m.libQuery, { m.libQuery = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Pesquisar na biblioteca (nome, autor ou tag)…") },
                     trailingIcon = { if (m.libQuery.isNotEmpty()) TextButton({ m.libQuery = "" }) { Text("✕") } })
             }
-            else Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            else Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    Row(Modifier.combinedClickable(onClick = { typeMenu = true }).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(kindTitle(kind), style = MaterialTheme.typography.headlineSmall); Text(" ▾", style = MaterialTheme.typography.titleMedium)
-                    }
+                    OutlinedButton({ typeMenu = true }) { Text(when { catSel == "all" -> "Categorias"; catSel.startsWith("c:") -> "Categorias: " + catSel.drop(2); catSel == "fav" -> "Categorias: favoritos"; catSel == "none" -> "Sem categoria"; else -> "NSFW" }) }
                     DropdownMenu(typeMenu, { typeMenu = false }) {
-                        activeKinds().map { kindTitle(it) }.forEachIndexed { i, t -> DropdownMenuItem({ Text(t) }, { m.setLibType(i); typeMenu = false }) }
-                    }
-                }
-                if (m.checking) Text("verificando novidades…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton({ m.libSearching = true }) { Text("🔎", style = MaterialTheme.typography.titleMedium) }
-                Box {
-                    TextButton({ filterMenu = true }) { Text("☰", style = MaterialTheme.typography.titleLarge, color = if (filtersOn) androidx.compose.ui.graphics.Color(0xFFFFD54F) else MaterialTheme.colorScheme.onSurface) }
-                    DropdownMenu(filterMenu, { filterMenu = false }) {
-                        Text("Filtrar", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        DropdownMenuItem({ Text((if (m.favOnly) "☑ " else "☐ ") + "Favoritos") }, { m.favOnly = !m.favOnly })
-                        DropdownMenuItem({ Text((if (m.newOnly) "☑ " else "☐ ") + "Com novidades") }, { m.newOnly = !m.newOnly })
-                        HorizontalDivider()
-                        Text("Ordenar", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        listOf("AZ" to "Alfabeticamente", "ZA" to "Alfabeticamente (inverso)", "LAST_SEEN" to "Último visto", "ADDED" to "Data de inclusão").forEach { (k, l) ->
-                            DropdownMenuItem({ Text((if (st.librarySort == k) "✓ " else "    ") + l) }, { m.setSort(k) })
+                        val keys = buildList {
+                            add("all" to "Tudo"); if (hasFav) add("fav" to "Favoritos")
+                            cats.forEach { add("c:${it.name}" to it.name) }
+                            if (hasNone) add("none" to "Sem categoria"); if (st.showAdult) add("nsfw" to "NSFW")
                         }
+                        keys.forEach { (k, l) -> DropdownMenuItem({ Text((if (catSel == k) "✓ " else "    ") + l) }, { m.setLibCat(k); typeMenu = false }) }
                         HorizontalDivider()
-                        Text("Visualizar", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        DropdownMenuItem({ Text((if (st.libraryGrid) "✓ " else "    ") + "Grade de capas") }, { m.setGrid(true) })
-                        DropdownMenuItem({ Text((if (!st.libraryGrid) "✓ " else "    ") + "Lista") }, { m.setGrid(false) })
-                        DropdownMenuItem({ Text((if (st.groupSimilar) "☑ " else "☐ ") + "Agrupar semelhantes") }, { m.setGroupSimilar(!st.groupSimilar) })
+                        DropdownMenuItem({ Text("Nova categoria") }, { typeMenu = false; newCat = true })
+                        if (catSel.startsWith("c:")) {
+                            DropdownMenuItem({ Text("Editar esta categoria") }, { typeMenu = false; editCat = lib.categories.firstOrNull { it.name == catSel.drop(2) } })
+                            DropdownMenuItem({ Text("Excluir esta categoria") }, { typeMenu = false; delCat = catSel.drop(2) })
+                        }
                     }
                 }
-                Box {
-                    TextButton({ moreMenu = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
-                    DropdownMenu(moreMenu, { moreMenu = false }) {
-                        DropdownMenuItem({ Text("↻ Atualizar biblioteca") }, { moreMenu = false; m.checkNew(true) })
-                        DropdownMenuItem({ Text(if (st.groupSimilar) "🗂 Desagrupar semelhantes" else "🗂 Agrupar semelhantes") }, { moreMenu = false; m.setGroupSimilar(!st.groupSimilar) })
-                        DropdownMenuItem({ Text("🎲 Abrir uma obra aleatória") }, { moreMenu = false; pool.randomOrNull()?.let { m.openItem(it) } })
-                        DropdownMenuItem({ Text("🔄 Sincronizar agora") }, { moreMenu = false; m.sync() })
+                Text(kindTitle(kind), style = MaterialTheme.typography.headlineMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                    TextButton({ m.libSearching = true }) { Text("Pesquisar") }
+                    Box {
+                        OutlinedButton({ filterMenu = true }) { Text("Organização") }
+                        DropdownMenu(filterMenu, { filterMenu = false }) {
+                            listOf("AZ" to "Alfabético", "LAST_SEEN" to "Último visto", "SEEN" to "Vistos primeiro", "UNSEEN" to "Não vistos primeiro", "RANDOM" to "Aleatório").forEach { (k, l) ->
+                                DropdownMenuItem({ Text((if (st.librarySort == k) "✓ " else "    ") + l) }, { if (k == "RANDOM") m.shuffleSeed++; m.setSort(k) })
+                            }
+                            HorizontalDivider()
+                            DropdownMenuItem({ Text("Mostrando: " + listOf("tudo", "só vistos", "só não vistos")[m.seenFilter]) }, { m.seenFilter = (m.seenFilter + 1) % 3 })
+                            DropdownMenuItem({ Text((if (m.newOnly) "☑ " else "☐ ") + "Com novidades") }, { m.newOnly = !m.newOnly })
+                            DropdownMenuItem({ Text((if (st.libraryGrid) "Ver em lista" else "Ver em capas")) }, { m.setGrid(!st.libraryGrid) })
+                            DropdownMenuItem({ Text((if (st.groupSimilar) "☑ " else "☐ ") + "Agrupar semelhantes") }, { m.setGroupSimilar(!st.groupSimilar) })
+                            DropdownMenuItem({ Text("Atualizar biblioteca") }, { filterMenu = false; m.checkNew(true) })
+                        }
                     }
                 }
-            }
-
-            // ---- abas de categoria
-            val keys = buildList {
-                add("all" to "tudo"); if (hasFav) add("fav" to "❤ favoritos")
-                cats.forEach { add("c:${it.name}" to it.name) }
-                if (hasNone) add("none" to "sem categoria"); if (st.showAdult) add("nsfw" to "NSFW")
-            }
-            val idx = keys.indexOfFirst { it.first == catSel }.coerceAtLeast(0)
-            ScrollableTabRow(selectedTabIndex = idx, edgePadding = 8.dp) {
-                keys.forEachIndexed { i, (k, l) -> Tab(i == idx, { m.setLibCat(k) }, text = { Text(l, maxLines = 1) }) }
-                Tab(false, { newCat = true }, text = { Text("＋") })
-            }
-            if (catSel.startsWith("c:")) Row(Modifier.padding(horizontal = 8.dp)) {
-                TextButton({ editCat = lib.categories.firstOrNull { it.name == catSel.drop(2) } }) { Text("✎ Editar \"${catSel.drop(2)}\"") }
-                TextButton({ delCat = catSel.drop(2) }) { Text("🗑 Excluir") }
             }
 
             // ---- lista
@@ -169,7 +163,7 @@ import kotlinx.coroutines.withContext
                     Text(if (pool.isEmpty()) "Nenhuma obra aqui ainda. Use a aba Buscar para adicionar (elas aparecem também no celular)." else "Nada combina com esses filtros.",
                         Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                else if (st.libraryGrid) LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 90.dp),
+                else if (st.libraryGrid) LazyVerticalGrid(GridCells.Adaptive(180.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 90.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(m, lib, e.item); is Group -> GroupCard(m, lib, e) } }
                 }

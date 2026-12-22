@@ -94,25 +94,13 @@ fun openUrl(u: String) {
         confirmButton = { TextButton({ m.vlcMissing = false; openUrl("https://www.videolan.org/vlc/") }) { Text("Baixar o VLC") } },
         dismissButton = { Row { TextButton({ m.vlcMissing = false; v?.let { b -> m.browserOpen(b, null) } }) { Text("Abrir no navegador") }; TextButton({ m.vlcMissing = false }) { Text("Fechar") } } })
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Aniteca", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(18.dp))
-            listOf("📚 Biblioteca", "🔎 Buscar", "🔗 Fontes", "👥 Amigos", "⚙ Ajustes").forEachIndexed { i, t ->
-                TextButton({ m.tab = i; m.viewing = null; m.groupKey = null }) {
-                    Text(t, fontWeight = if (m.tab == i) FontWeight.Bold else FontWeight.Normal, color = if (m.tab == i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            if (m.syncing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            Text(m.status, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(340.dp))
-            TextButton({ m.sync() }, enabled = !m.syncing) { Text("🔄") }
-        }
-        HorizontalDivider()
+        TopBar(m)
         UpdateBanner(m)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val gk = m.groupKey
             when {
                 v != null -> DetailScreen(m, v)
+                m.tab == 5 -> HomeScreen(m)
                 gk != null && m.tab == 0 -> GroupScreen(m, gk)
                 m.tab == 0 -> LibraryScreen(m)
                 m.tab == 1 -> SearchScreen(m)

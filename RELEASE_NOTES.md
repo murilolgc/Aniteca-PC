@@ -1,3 +1,11 @@
+Aniteca PC 1.7.0
+
+- Animes e Mangás: menus Categorias e Organização, filtro de vistos e ordem aleatória.
+
+Aniteca PC 1.6.0
+
+- Novo tema Aniteca Desk (preto com cores de fogo), barra superior, tela Início e setas nas listas.
+
 Aniteca PC 1.5.0
 
 - Novo: leitor de mangá dentro do app, continuando de onde parou (imagens só na conta liberada).

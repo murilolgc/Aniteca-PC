@@ -26,7 +26,7 @@ import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.5.0" }
+object AppInfo { const val VERSION = "1.7.0" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
@@ -82,7 +82,7 @@ class Model(private val scope: CoroutineScope) {
     private var updReady: File? = null
 
     // ---- navegação ----
-    var tab by mutableStateOf(0)                       // 0 biblioteca · 1 buscar · 2 fontes · 3 amigos · 4 ajustes
+    var tab by mutableStateOf(5)                       // 0 biblioteca · 1 buscar · 2 fontes · 3 amigos · 4 ajustes
     var viewing by mutableStateOf<Item?>(null)         // obra aberta (da biblioteca ou de um resultado)
     var groupKey by mutableStateOf<String?>(null)      // série (continuações) aberta na biblioteca
     var details by mutableStateOf<Map<String, DetailState>>(emptyMap())
@@ -92,6 +92,8 @@ class Model(private val scope: CoroutineScope) {
     var libSearching by mutableStateOf(false)
     var favOnly by mutableStateOf(false)
     var newOnly by mutableStateOf(false)
+    var seenFilter by mutableStateOf(0)   // 0 tudo · 1 vistos · 2 não vistos
+    var shuffleSeed by mutableStateOf(1)
     var selection by mutableStateOf<Set<String>>(emptySet())
     var checking by mutableStateOf(false)
 

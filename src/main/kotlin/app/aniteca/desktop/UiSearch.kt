@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -84,7 +83,7 @@ import app.midiahub.*
                     FilterChip(k == Kind.COMIC, { m.sKind = if (k == Kind.COMIC) null else Kind.COMIC }, { Text("Mangás") })
                     if (Gate.images) FilterChip(k == Kind.IMAGE, { m.sKind = if (k == Kind.IMAGE) null else Kind.IMAGE }, { Text("Imagens") })
                 }
-                if (pool.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (pool.isNotEmpty()) FireRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item { FilterChip(m.sSources.isEmpty(), { m.sSources = emptySet() }, { Text("Todas as fontes") }) }
                     items(pool, key = { it.baseUrl }) { s ->
                         FilterChip(s.baseUrl in m.sSources, { m.sSources = if (s.baseUrl in m.sSources) m.sSources - s.baseUrl else m.sSources + s.baseUrl },
@@ -124,7 +123,7 @@ import app.midiahub.*
                         }
                         r.error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error) }
                         if (r.note.isNotBlank()) Text(r.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (r.hits.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (r.hits.isNotEmpty()) FireRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(r.hits, key = { it.pageUrl }) { h -> HitCard(r.source, h, h.pageUrl in libUrls, Modifier.width(130.dp)) { m.openItem(m.itemOfHit(r.source, h)) } }
                             if (r.next != null) item { OutlinedButton({ m.loadMore(r.source.baseUrl) }, enabled = !r.loading) { Text(if (r.loading) "…" else "Mais ▸") } }
                         }

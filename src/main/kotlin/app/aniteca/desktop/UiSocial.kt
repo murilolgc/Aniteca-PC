@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -181,7 +180,7 @@ private val RED = Color(0xFFC62828)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FriendAvatar(f.emoji, f.color, f.nick, 28.dp); Text("${f.nick} está $sub", style = MaterialTheme.typography.titleSmall)
                             }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FireRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(rows, key = { it.pageUrl }) { a -> Poster(m, a.title, a.pageUrl, a.thumb, a.kind, a.adult, a.sourceBase, null, a.label.ifBlank { null }) }
                             }
                         }
@@ -217,7 +216,7 @@ private val RED = Color(0xFFC62828)
                     when {
                         favs == null -> Text("Carregando…", style = MaterialTheme.typography.labelMedium)
                         favs.isEmpty() -> Text("Nenhum favorito ainda.", style = MaterialTheme.typography.labelMedium)
-                        else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(favs, key = { it.pageUrl }) { f -> Poster(m, f.title, f.pageUrl, f.thumb, f.kind, f.adult, f.sourceBase, f.author, null) } }
+                        else -> FireRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(favs, key = { it.pageUrl }) { f -> Poster(m, f.title, f.pageUrl, f.thumb, f.kind, f.adult, f.sourceBase, f.author, null) } }
                     }
                 }
             }
@@ -226,7 +225,7 @@ private val RED = Color(0xFFC62828)
                 if (rows.isNotEmpty()) item {
                     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(title, style = MaterialTheme.typography.titleMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(rows, key = { it.pageUrl }) { a -> Poster(m, a.title, a.pageUrl, a.thumb, a.kind, a.adult, a.sourceBase, null, a.label.ifBlank { null }) } }
+                        FireRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(rows, key = { it.pageUrl }) { a -> Poster(m, a.title, a.pageUrl, a.thumb, a.kind, a.adult, a.sourceBase, null, a.label.ifBlank { null }) } }
                     }
                 }
             }

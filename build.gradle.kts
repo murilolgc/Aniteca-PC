@@ -8,11 +8,12 @@ plugins {
 }
 
 group = "app.aniteca"
-version = "1.5.0"
+version = "1.7.0"
 
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     // núcleo igual ao do celular (busca nos sites, nuvem): mesmas versões do app Android
@@ -28,7 +29,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Aniteca"
-            packageVersion = "1.5.0"
+            packageVersion = "1.7.0"
             description = "Aniteca para PC: busca, biblioteca e progresso sincronizados com o celular"
             vendor = "Aniteca"
             includeAllModules = true

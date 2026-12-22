@@ -43,16 +43,16 @@ import app.midiahub.*
 @Composable fun AnitecaTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Color(0xFFAAC7FF), onPrimary = Color(0xFF0A305F),
-            primaryContainer = Color(0xFF284777), onPrimaryContainer = Color(0xFFD6E3FF),
+            primary = Color(0xFFFF8A1F), onPrimary = Color(0xFF1A0800),
+            primaryContainer = Color(0xFF6A2A00), onPrimaryContainer = Color(0xFFFFE1B8),
             secondary = Color(0xFFBEC6DC), onSecondary = Color(0xFF283141),
-            secondaryContainer = Color(0xFF3E4759), onSecondaryContainer = Color(0xFFDAE2F9),
-            tertiary = Color(0xFFDDBCE0), onTertiary = Color(0xFF3F2844),
-            background = Color(0xFF111318), onBackground = Color(0xFFE2E2E9),
-            surface = Color(0xFF111318), onSurface = Color(0xFFE2E2E9),
-            surfaceVariant = Color(0xFF44474E), onSurfaceVariant = Color(0xFFC4C6D0),
-            surfaceContainer = Color(0xFF1D2024), surfaceContainerHigh = Color(0xFF282A2F), surfaceContainerHighest = Color(0xFF33353A),
-            surfaceContainerLow = Color(0xFF191C20), surfaceContainerLowest = Color(0xFF0C0E13),
+            secondaryContainer = Color(0xFF3A2418), onSecondaryContainer = Color(0xFFFFE1B8),
+            tertiary = Color(0xFFFFD23F), onTertiary = Color(0xFF3F2844),
+            background = Color(0xFF0A0A0A), onBackground = Color(0xFFE2E2E9),
+            surface = Color(0xFF0A0A0A), onSurface = Color(0xFFE2E2E9),
+            surfaceVariant = Color(0xFF2B2B2B), onSurfaceVariant = Color(0xFFC4C6D0),
+            surfaceContainer = Color(0xFF171717), surfaceContainerHigh = Color(0xFF222222), surfaceContainerHighest = Color(0xFF2B2B2B),
+            surfaceContainerLow = Color(0xFF121212), surfaceContainerLowest = Color(0xFF000000),
             outline = Color(0xFF8E9099), outlineVariant = Color(0xFF44474E)),
         shapes = Shapes(small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(16.dp)),
         content = content)
