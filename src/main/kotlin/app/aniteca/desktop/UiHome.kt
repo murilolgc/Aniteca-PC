@@ -53,7 +53,7 @@ private val Night = Color(0xFF0A0A0A)
         Nav("Início", m.tab == 5) { go(5) }
         activeKinds().forEachIndexed { i, k -> Nav(kindTitle(k), m.tab == 0 && m.lib.settings.libraryType == i) { m.setLibType(i); go(0) } }
         Spacer(Modifier.weight(1f))
-        IconButton({ m.lib.items.filter { m.lib.visible(it) }.randomOrNull()?.let { m.openItem(it) } }) { Icon(Icons.Outlined.Casino, "Aleatório", tint = Color.White) }
+        IconButton({ m.lib.items.filter { m.lib.visible(it) }.randomOrNull()?.let { m.openItem(it) } }) { Icon(Icons.Outlined.Refresh, "Aleatório", tint = Color.White) }
         IconButton({ go(1) }) { Icon(Icons.Outlined.Search, "Busca", tint = Color.White) }
         Box {
             IconButton({ bell = true }) { BadgedBox({ if (news.isNotEmpty()) Badge(containerColor = Color(0xFFE8261C)) { Text("${news.size}") } }) { Icon(Icons.Outlined.Notifications, "Notificações", tint = Color.White) } }

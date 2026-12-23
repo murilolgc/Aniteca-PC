@@ -26,7 +26,7 @@ import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.12.0" }
+object AppInfo { const val VERSION = "1.13.0" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 

@@ -1,3 +1,7 @@
+Aniteca PC 1.13.0
+
+- Motor de navegador para sites com JavaScript e instalador mais enxuto.
+
 Aniteca PC 1.12.0
 
 - MangáDash com leitor próprio: busca, listagem e capítulos.

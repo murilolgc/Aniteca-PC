@@ -39,6 +39,10 @@ jobs:
           echo "$(curl -fsSL "$U.sha256" | cut -d' ' -f1)  vlc.zip" | sha256sum -c -
           7z x -y vlc.zip > /dev/null
           mkdir -p resources/windows && mv vlc-3.0.21 resources/windows/vlc
+          # tira o que o player embutido não usa (menos arquivos = instalação e verificação do antivírus mais rápidas)
+          cd resources/windows/vlc
+          rm -rf sdk locale skins plugins/gui plugins/visualization plugins/control plugins/services_discovery vlc.exe vlc-cache-gen.exe
+          find . -type f | wc -l
       - name: Gerar o instalador
         run: gradle ${{ matrix.task }} --no-daemon
       - name: Gerar a versão portátil (sem instalar)

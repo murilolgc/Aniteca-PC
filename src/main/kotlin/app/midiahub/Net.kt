@@ -31,8 +31,15 @@ object Net {
             if (referer != null) header("Referer", referer)
         }.build()
 
-    fun html(url: String, cookie: String): Document =
-        http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
+    /** No PC: monta no navegador as páginas que chegam vazias e dependem de JavaScript. */
+    var render: ((String) -> String?)? = null
+
+    fun html(url: String, cookie: String): Document {
+        val d = http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
+        val empty = d.select("a[href] img").isEmpty() && d.select("script").isNotEmpty() && d.body().text().length < 1500
+        val full = if (empty) render?.invoke(d.location()) else null
+        return if (full != null) Jsoup.parse(full, d.location()) else d
+    }
 
     // ---------- pedidos de download: se o servidor responde 403, o app troca o "disfarce" do pedido e lembra o que funcionou ----------
     /** Erro de HTTP num download (a central de downloads decide quantas vezes vale tentar de novo, conforme o código). */

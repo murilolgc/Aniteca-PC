@@ -64,9 +64,9 @@ import app.midiahub.*
                         Row {
                             if (libItem == null) IconButton({ m.addItem(book, emptyList()) }) { Icon(Icons.Outlined.Add, "Adicionar à biblioteca", tint = Color.White) }
                             else IconButton({ m.toggleFav(book) }) { Icon(if (book.fav) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, "Favorito", tint = Color.White) }
-                            IconButton({ openUrl(book.pageUrl) }) { Icon(Icons.Outlined.OpenInNew, "Abrir no navegador", tint = Color.White) }
+                            IconButton({ openUrl(book.pageUrl) }) { Icon(Icons.Outlined.Share, "Abrir no navegador", tint = Color.White) }
                             Box {
-                                IconButton({ dots = true }) { Icon(Icons.Outlined.MoreHoriz, "Mais opções", tint = Color.White) }
+                                IconButton({ dots = true }) { Icon(Icons.Outlined.MoreVert, "Mais opções", tint = Color.White) }
                                 DropdownMenu(dots, { dots = false }) {
                                     DropdownMenuItem({ Text("Atualizar ${if (video) "episódios" else "capítulos"}") }, { dots = false; m.loadDetail(book, true) })
                                     if (libItem != null) {
@@ -109,7 +109,7 @@ import app.midiahub.*
             Column(hoverZoom().padding(horizontal = 12.dp).clickable { m.openEpisode(book, e) }) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)), Alignment.Center) {
                     Cover(book.thumb, book.sourceUrl, book.pageUrl, Modifier.fillMaxSize())
-                    Icon(Icons.Outlined.PlayCircle, null, Modifier.size(48.dp), tint = Color.White)
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(48.dp), tint = Color.White)
                 }
                 Text(epName(e), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (prog[e.url]?.done == true) Text(if (video) "Visto" else "Lido", color = Color(0xFFFF8A1F), style = MaterialTheme.typography.labelSmall)
