@@ -1,3 +1,12 @@
+Aniteca PC 1.14.0
+
+- Busca igual à do celular: Animes/Mangás, 📌 Fixado / Todas / Há resultados e uma linha por fonte, carregando mais conforme você avança.
+- Filtros: buscar por tag, categorias, só nomes parecidos e busca por autor.
+- Completar automático na busca e na pesquisa da biblioteca (botão "✓ Aceitar").
+- Busca dentro de uma fonte sem perder a busca geral: "← Voltar" devolve os resultados de antes.
+- Motor do celular: catálogo de sites e temas, categorias que voltam como resultado já abertas, só miniaturas que abrem e busca pela barra do próprio site (precisa do Edge ou Chrome no computador).
+- Na primeira abertura, a biblioteca é relida e fontes repetidas ou com endereço corrompido saem da lista.
+
 Aniteca PC 1.13.0
 
 - Motor de navegador para sites com JavaScript e instalador mais enxuto.

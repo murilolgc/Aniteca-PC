@@ -134,11 +134,19 @@ fun hostKind(url: String): Kind? {
 }
 /** Tipo que vale para um resultado: o do próprio resultado; senão o da fonte (corrigido se o nome do site deixa claro que é de anime). */
 fun effKind(s: Source, h: Hit): Kind {
-    h.kind?.let { return it.noImage() }
-    val known = hostKind(s.baseUrl)
-    if (known != null && s.kindList.size <= 1) return known.noImage()      // site conhecido com um tipo só: o site manda, mesmo que a fonte tenha sido salva errada
-    if (s.kindList.size > 1) Engines.kindOfUrl(h.pageUrl, s)?.let { return it.noImage() }   // fonte com anime E mangá: o endereço do item decide
-    return (if (s.kind == Kind.COMIC && known == Kind.VIDEO) Kind.VIDEO else s.kind).noImage()
+    val known = hostKind(s.baseUrl)                                   // perfil do site, catálogo do Aniyomi ou nome do site
+    if (known != null && s.kindList.size <= 1) return known.noImage()  // site conhecido com um tipo só: o site manda, mesmo que a fonte tenha sido salva errada
+    val byTitle = Engines.kindByTitle(h.title)                        // "Episódio 5" = vídeo; "Capítulo 5" = mangá
+    if (s.kindList.size <= 1) {
+        // fonte de um tipo só: vale o tipo dela; o palpite do cartão (palavras soltas no endereço/título) só vence se o título confirma
+        val hk = h.kind
+        if (hk != null && hk != s.kind && byTitle == hk) return hk.noImage()
+        if (hk == null && byTitle != null && byTitle != s.kind && s.kind != Kind.IMAGE) return byTitle.noImage()
+        return s.kind.noImage()
+    }
+    h.kind?.let { return it.noImage() }                                 // fonte com anime E mangá: o cartão, o título e o endereço decidem
+    (byTitle ?: Engines.kindOfUrl(h.pageUrl, s))?.let { return it.noImage() }
+    return s.kind.noImage()
 }
 
 /** Imagens só existem na conta liberada (veja [Gate]); nas outras, o valor IMAGE vira quadrinho. */
@@ -178,7 +186,7 @@ fun Library.assignCatKinds(): Library {
 }
 
 /** Versão da "releitura" da biblioteca: quando sobe, o app relê fontes e itens uma vez depois da atualização. */
-const val SCAN_VER = 2
+const val SCAN_VER = 5
 
 /**
  * Releitura da biblioteca após a atualização: corrige o tipo (anime/mangá/imagem) e o +18 das fontes pelo catálogo dos repositórios do Aniyomi
@@ -186,11 +194,17 @@ const val SCAN_VER = 2
  * e zera a última checagem para o app contar de novo episódios/capítulos/páginas e buscar de novo as capas que faltam.
  */
 fun Library.reanalyze(): Library {
-    val srcs = sources.map { s ->
+    // limpeza das fontes: endereço corrompido (com espaços/quebras de linha) e fontes repetidas (mesmo endereço) saem; os itens da biblioteca não são tocados
+    val sane = sources.filter { it.baseUrl.trim().matches(Regex("^https?://\\S+$")) }.distinctBy { it.baseUrl.trim().lowercase().trimEnd('/') }
+    val srcs = sane.map { s ->
         var n = s
         val k = Engines.kindOfSite(s.baseUrl)?.noImage()
         if (k != null && s.kindList.size <= 1 && s.kind.noImage() != k) n = n.copy(kind = k, extraKinds = emptyList())
         if (Engines.adultSite(s.baseUrl) && !n.adult) n = n.copy(adult = true)
+        Engines.profile(s.baseUrl)?.let { p ->   // sites com perfil: volta ao modelo de busca do perfil (o antigo, salvo antes, podia não paginar nem achar nada)
+            val own = p.search.firstOrNull()?.takeIf { it.startsWith("aniteca-engine://") }
+            n = n.copy(searchTemplate = own, browserSearch = false)
+        }
         n
     }
     val bySrc = srcs.associateBy { it.baseUrl }

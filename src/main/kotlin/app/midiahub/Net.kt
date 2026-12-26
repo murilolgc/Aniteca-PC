@@ -31,15 +31,36 @@ object Net {
             if (referer != null) header("Referer", referer)
         }.build()
 
-    /** No PC: monta no navegador as páginas que chegam vazias e dependem de JavaScript. */
-    var render: ((String) -> String?)? = null
-
-    fun html(url: String, cookie: String): Document {
-        val d = http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
-        val empty = d.select("a[href] img").isEmpty() && d.select("script").isNotEmpty() && d.body().text().length < 1500
-        val full = if (empty) render?.invoke(d.location()) else null
-        return if (full != null) Jsoup.parse(full, d.location()) else d
+    // ---------- modo renderizado: sites montados por JavaScript ----------
+    /** Navegador invisível do app (definido no Android; null no PC): devolve (html pronto, endereço final) ou null. */
+    @Volatile var renderer: ((String, String) -> Pair<String, String>?)? = null
+    /** Cookies que o navegador do app já tem para o endereço (por exemplo depois de passar um desafio de JavaScript); os motores próprios os reutilizam. */
+    @Volatile var cookieProvider: ((String) -> String)? = null
+    /** O +18 está liberado no app: o navegador invisível pode confirmar portões de idade ("Habilitar conteúdo adulto"). */
+    @Volatile var adultOk: Boolean = false
+    /** Como [renderer], mas também clica nos botões de player ("STREAM A", "Servidor 2"...) e deixa os players achados na página. */
+    @Volatile var playRenderer: ((String, String) -> Pair<String, String>?)? = null
+    fun renderedPlay(url: String, cookie: String): Document? {
+        val r = playRenderer ?: return null
+        val got = try { r(url, cookie) } catch (e: Exception) { null } ?: return null
+        return Jsoup.parse(got.first, got.second.ifBlank { url })
     }
+    private val renderCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Document>>()
+    /** Página já montada pelo JavaScript (guardada por 5 minutos), ou null se não há navegador, deu erro ou o site pede verificação de robô. */
+    fun rendered(url: String, cookie: String): Document? {
+        val r = renderer ?: return null
+        val now = System.currentTimeMillis()
+        renderCache[url]?.let { if (now - it.first < 5 * 60_000L) return it.second }
+        val got = try { r(url, cookie) } catch (e: Exception) { null } ?: return null
+        val d = Jsoup.parse(got.first, got.second.ifBlank { url })
+        if (Regex("verifica[cç][aã]o de seguran[cç]a|checking your browser|just a moment|captcha", RegexOption.IGNORE_CASE).containsMatchIn(d.title() + " " + d.body()?.text()?.take(300))) return null
+        renderCache[url] = now to d
+        if (renderCache.size > 40) renderCache.entries.removeIf { now - it.value.first > 5 * 60_000L }
+        return d
+    }
+
+    fun html(url: String, cookie: String): Document =
+        http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
 
     // ---------- pedidos de download: se o servidor responde 403, o app troca o "disfarce" do pedido e lembra o que funcionou ----------
     /** Erro de HTTP num download (a central de downloads decide quantas vezes vale tentar de novo, conforme o código). */
@@ -148,7 +169,7 @@ object Net {
     }
 
     private fun profileCount(origin: String) = Engines.profile(origin)?.search?.size ?: 0
-    fun discoverSearch(base: String, cookie: String): String? = try { if (MangaDash.handles(base)) "https://mangadash.net/mangas?q={q}" else if (Social.handles(base)) Social.searchTemplate(base) else discoverSearchTemplates(base, cookie).firstOrNull() } catch (e: Exception) { null }
+    fun discoverSearch(base: String, cookie: String): String? = try { if (Social.handles(base)) Social.searchTemplate(base) else discoverSearchTemplates(base, cookie).firstOrNull() } catch (e: Exception) { null }
 
     /**
      * Pesquisa usando a busca do site. Se o modelo guardado não devolver nada parecido com o que você digitou,
@@ -281,10 +302,15 @@ object Net {
             val mainEl = root.selectFirst("main, [role=main], #main, #content, #primary, .content, .main-content, #page-content")
             val chosen = groups.values.maxByOrNull { it.size }
                 ?: (if (mainEl != null) cands.filter { a -> a.parents().any { it === mainEl } }.ifEmpty { cands } else cands)
-            return chosen.mapNotNull { hitOf(it) }.distinctBy { it.pageUrl }
+            // cartões do mesmo molde (mesma tag e classes) em OUTROS blocos da página também são resultados: pega a página inteira, não só o maior bloco
+            val state = Regex("watched|viewed|visited|lazy|loaded|loading|active|selected|hover|focus|new|hd|uhd|premium|live", RegexOption.IGNORE_CASE)
+            fun sig(a: Element): String { val b = cardBox(a); return b.tagName() + "." + b.classNames().map { it.substringBefore("--") }.filter { !state.containsMatchIn(it) }.distinct().sorted().joinToString(".") }   // "assistido", "carregando" etc. não mudam o molde
+            val sigs = chosen.map { sig(it) }.filter { it.contains('.') }.groupingBy { it }.eachCount().filter { it.value >= 2 }.keys
+            val all = if (sigs.isEmpty()) chosen else { val set = chosen.toHashSet(); cands.filter { it in set || sig(it) in sigs } }
+            return all.mapNotNull { hitOf(it) }.distinctBy { it.pageUrl }
         }
         val clean = Jsoup.parse(d.outerHtml(), d.location()); clean.select(junkSel).remove(); AdBlock.strip(clean)
-        val res = pick(clean).ifEmpty { pick(AdBlock.strip(Jsoup.parse(d.outerHtml(), d.location()))) }.filter { !AdBlock.isAdHit(it.pageUrl, it.thumb) }   // sem anúncios disfarçados de resultado
+        val res = pick(clean).ifEmpty { pick(AdBlock.strip(Jsoup.parse(d.outerHtml(), d.location()))) }.filter { !AdBlock.isAdHit(it.pageUrl, it.thumb) }.let { Content.onlyWorks(it) }   // sem anúncios disfarçados de resultado e sem links de autor/tag/categoria
         res.forEach { noteRef(it.thumb, d.location()) }
         return res
     }
@@ -312,16 +338,41 @@ object Net {
         return bump(url).takeIf { ok(it) }
     }
 
+    /**
+     * "Impressão digital" de uma página (só a estrutura, nenhum texto de conteúdo): quais moldes de cartão se repetem e quantas vezes,
+     * quantos "pageURL" há nos scripts, quantos links de vídeo, imagens e imagens preguiçosas. Vai para a nuvem junto do aviso de lista curta.
+     */
+    fun fingerprint(d: Document): String = try {
+        val sigs = d.select("a[href]:has(img)").groupingBy { el -> val b = cardBox(el); b.tagName() + "." + b.classNames().sorted().joinToString(".").take(60) }
+            .eachCount().entries.sortedByDescending { it.value }.take(6).joinToString("; ") { it.key + " x" + it.value }
+        val pageUrls = d.select("script").sumOf { Regex("\"pageURL\"").findAll(it.data()).count() }
+        "cartoes: $sigs | scripts_pageURL=$pageUrls | links_videos=${d.select("a[href*=/videos/]").size} | imgs=${d.select("img").size} lazy=${d.select("img[data-src], img[data-lazy-src]").size} | html=${d.outerHtml().length}"
+    } catch (e: Exception) { "erro: " + e.javaClass.simpleName }
+
     fun page(url: String, cookie: String): PageResult {
-        if (MangaDash.handles(url)) return MangaDash.page(url)
         Social.page(url)?.let { return it }   // Reddit, X e TikTok têm leitor próprio
         Engines.page(url)?.let { return it }  // Hitomi e Nozomi (sites montados por JavaScript) têm motor próprio
         val d = html(url, cookie)
         val here = d.location().ifBlank { url }
         val prof = Engines.profile(here)
-        val own = prof?.let { Engines.cards(it, d) }.orEmpty()   // seletores do site, quando conhecidos
-        if (own.isNotEmpty()) { own.forEach { noteRef(it.thumb, here) }; return PageResult(own, prof?.let { Engines.nextByProfile(it, d) } ?: nextPage(d, here)) }
-        return PageResult(cards(d), nextPage(d, here))
+        var own = prof?.let { Engines.cards(it, d) }.orEmpty()   // seletores do site, quando conhecidos
+        if (own.isEmpty()) own = Engines.scriptCards(d, here)     // sites que trazem a lista num JSON do script (ex.: XHamster)
+        val byLink = Engines.videoLinkCards(d, here)                // lista montada aos poucos: os cartões de baixo ainda não têm imagem, só o link
+        if (byLink.size > own.size) own = byLink
+        if (own.isNotEmpty()) { own.forEach { noteRef(it.thumb, here) }; return PageResult(own, (prof?.let { Engines.nextByProfile(it, d) } ?: nextPage(d, here)) ?: Engines.guessNext(here, own.size)) }
+        val gen = cards(d)
+        if (gen.size in 1..16) ErrorLog.report("pagina_curta_estrutura", null, here, null, "itens=${gen.size}; " + fingerprint(d))   // para eu ver na nuvem por que a lista veio curta
+        if (gen.size in 1..16 && nextPage(d, here) == null && Engines.guessNext(here, gen.size) == null) rendered(here, cookie)?.let { rd ->   // lista curta e sem "próxima": pode ser rolagem infinita; rola/clica e compara
+            val rh = rd.location().ifBlank { here }; val c = cards(rd)
+            if (c.size > gen.size) { c.forEach { noteRef(it.thumb, rh) }; return PageResult(c, nextPage(rd, rh) ?: Engines.guessNext(rh, c.size)) }
+        }
+        if (gen.isEmpty()) rendered(here, cookie)?.let { rd ->   // nada no HTML puro: tenta com o JavaScript rodado
+            val rh = rd.location().ifBlank { here }
+            val rp = Engines.profile(rh)
+            val c = rp?.let { Engines.cards(it, rd) }?.takeIf { it.isNotEmpty() } ?: cards(rd)
+            if (c.isNotEmpty()) { c.forEach { noteRef(it.thumb, rh) }; return PageResult(c, nextPage(rd, rh) ?: Engines.guessNext(rh, c.size)) }
+        }
+        return PageResult(gen, nextPage(d, here) ?: Engines.guessNext(here, gen.size))
     }
     /** Se o site não diz qual é a próxima página, testa endereços comuns (page=2, /page/2/...) e vê qual traz resultados novos. */
     private fun guessNext(url: String, first: List<Hit>, cookie: String): String? {
@@ -339,8 +390,7 @@ object Net {
         if (Social.handles(url) || Engines.handles(url)) p else if (p.next == null && p.hits.isNotEmpty()) p.copy(next = guessNext(url, p.hits, cookie)) else p
     fun pageG(url: String, cookie: String): PageResult = finish(url, page(url, cookie), cookie)
 
-    fun search(template: String, q: String, cookie: String): PageResult = pageG(
-        (if (MangaDash.handles(template)) "https://mangadash.net/mangas?q={q}" else template).replace("{q}", URLEncoder.encode(q, "UTF-8")), cookie)
+    fun search(template: String, q: String, cookie: String): PageResult = pageG(template.replace("{q}", URLEncoder.encode(q, "UTF-8")), cookie)
     /** Abre uma página de listagem (categoria). */
     fun browse(url: String, cookie: String): PageResult = pageG(url, cookie)
 
@@ -633,7 +683,10 @@ object Net {
     /** Entra no link do vídeo e acha o arquivo; se o vídeo estiver num player embutido (iframe), entra nele também. */
     fun resolveVideos(pageUrl: String, cookie: String): List<String> {
         Social.videos(pageUrl)?.let { return it }
-        return scanVideos(pageUrl, cookie, null)
+        val plain = scanVideos(pageUrl, cookie, null)
+        if (plain.isNotEmpty() || playRenderer == null) return plain
+        val d = renderedPlay(pageUrl, cookie) ?: return plain   // o player só nasce depois de clicar no botão: o navegador invisível clica (anúncios ficam bloqueados) e devolve a página com os players
+        return scanVideos(pageUrl, cookie, d)
     }
     /** Igual a [resolveVideos], mas partindo do HTML que o navegador interno já montou (sites que só mostram o player depois do JavaScript). */
     fun resolveVideosFromHtml(html: String, url: String, cookie: String): List<String> = scanVideos(url, cookie, Jsoup.parse(html, url))
@@ -643,7 +696,8 @@ object Net {
         fun scan(url: String, ref: String, depth: Int, pre: Document? = null): List<String> {
             if (depth > 2 || !seen.add(url)) return emptyList()
             val ck = if (hostOf(url) == hostOf(pageUrl)) cookie else ""
-            val d = pre ?: fetchDoc(url, ck, ref) ?: return emptyList()
+            val d0 = pre ?: fetchDoc(url, ck, ref) ?: return emptyList()
+            val d = if (depth == 0) Content.clean(d0, video = true) else d0   // na página do filme/episódio só vale o player DELE, não o de destaques, semelhantes ou carrossel
             val direct = streamsIn(d)
             if (direct.isNotEmpty()) return rank(direct, url, ck).also { l -> l.forEach { streamRef[it] = url } }   // o Referer certo é a página/player onde o vídeo apareceu
             val frames = d.select("iframe[src], iframe[data-src], iframe[data-lazy-src]").filter { !inAd(it) }.map { it.absUrl("data-lazy-src").ifBlank { it.absUrl("src").ifBlank { it.absUrl("data-src") } } }
@@ -814,7 +868,7 @@ object Net {
     /** Quantos episódios/capítulos (ou páginas, no quadrinho) a página tem hoje; 0 = não deu para medir. */
     fun countContent(pageUrl: String, kind: Kind, cookie: String): Int {
         val eps = try { episodes(pageUrl, cookie).size } catch (e: Exception) { 0 }
-        if (eps >= 2) return eps
+        if (eps >= 2 || (eps == 1 && kind == Kind.VIDEO)) return eps   // 1 episódio também conta: quando sair o 2º, é novidade
         if (kind != Kind.VIDEO) { val pg = try { resolvePages(pageUrl, cookie).size } catch (e: Exception) { 0 }; if (pg >= 3) return pg }
         return 0
     }
@@ -828,7 +882,7 @@ object Net {
         if (e.className().split(Regex("\\s+")).any { it.isNotBlank() && junkTok.matches(it) }) return true
         return e.id().isNotBlank() && junkTok.matches(e.id())
     }
-    private val badImg = Regex("avatar|gravatar|logo|icon|emoji|sprite|loading|placeholder|banner|/ads?/|adserver|pixel|badge|button|spinner|blank\\.|1x1", RegexOption.IGNORE_CASE)
+    private val badImg = Regex("avatar|gravatar|logo|icon|emoji|sprite|loading|placeholder|banner|/ads?/|adserver|pixel|badge|button|spinner|blank\\.|1x1|loader|dots?[-_.]|preload|transparent|spacer|ajax-", RegexOption.IGNORE_CASE)
     private val imgExt = Regex("\\.(jpe?g|png|webp|gif)(\\?.*)?$", RegexOption.IGNORE_CASE)
 
     /** Da lista "srcset" (várias versões da mesma imagem, 300w, 768w, 1200w...), a maior. Antes valia o "src", que costuma ser a versão pequena. */
@@ -848,11 +902,11 @@ object Net {
     }
     private fun imgUrl(img: Element): String {
         // atributos que o próprio site marca como "arquivo original/grande" vêm primeiro; depois a maior versão do srcset; por último o src comum
-        for (a in listOf("data-orig-file", "data-full-url", "data-large-file", "data-original", "data-src", "data-lazy-src", "data-url", "data-cfsrc")) {
-            val v = img.absUrl(a); if (v.isNotBlank() && !v.startsWith("data:")) return v
+        for (a in listOf("data-orig-file", "data-full-url", "data-large-file", "data-original", "data-src", "data-lazy-src", "data-url", "data-cfsrc", "data-echo", "data-lazy", "data-lazysrc", "data-img", "data-image", "data-hi-res", "data-fullsrc")) {
+            val v = img.absUrl(a); if (v.isNotBlank() && !Content.isPlaceholder(v)) return v
         }
         srcsetBest(img)?.let { return it }
-        val v = img.absUrl("src"); if (v.isNotBlank() && !v.startsWith("data:")) return v
+        val v = img.absUrl("src"); if (v.isNotBlank() && !Content.isPlaceholder(v)) return v   // pontinhos de "carregando" nunca valem como imagem
         return ""
     }
     /** Mesma imagem, ignorando o tamanho no nome (ex.: -300x400). Usado para saber se a "página" achada é só a capa da obra. */
@@ -887,7 +941,22 @@ object Net {
     }
 
     /** Páginas do capítulo: só as imagens da área de leitura, sem anúncios, pop-ups, comentários ou miniaturas. */
-    fun resolvePages(pageUrl: String, cookie: String): List<String> =
+    fun resolvePages(pageUrl: String, cookie: String): List<String> {
+        val plain = try { resolvePagesPlain(pageUrl, cookie) } catch (e: Exception) { if (renderer == null) throw e else emptyList() }
+        if (renderer == null) return plain
+        if (plain.isNotEmpty()) {   // a página diz "Pages 17" mas só mostrou 16 (botões "Load more / View all"): clica e relê
+            val decl = try { Content.declaredPages(html(pageUrl, cookie)) } catch (e: Exception) { 0 }
+            if (decl <= plain.size || plain.size < 3) return plain
+            val rd = rendered(pageUrl, cookie) ?: return plain
+            val more = (readerPages(rd, pageUrl, cookie) ?: pagesFrom(rd, pageUrl)).map { Engines.fullSize(it) }
+            return if (more.size > plain.size) more.also { l -> l.forEach { noteRef(it, pageUrl) } } else plain
+        }
+        val d = rendered(pageUrl, cookie) ?: return plain
+        val r = (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).map { Engines.fullSize(it) }
+        r.forEach { noteRef(it, pageUrl) }
+        return r
+    }
+    private fun resolvePagesPlain(pageUrl: String, cookie: String): List<String> =
         Social.images(pageUrl) ?: Engines.imagesFor(pageUrl) ?: run {
             val d = html(pageUrl, cookie)
             (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).map { Engines.fullSize(it) }.also { l -> l.forEach { noteRef(it, pageUrl) } }   // fullSize: nunca ler a versão pequena (miniatura)
@@ -925,7 +994,7 @@ object Net {
         val host = hostOf(pageUrl)
         val tail = Regex("^(.*/)(\\d{1,4})/?$")
         val groups = HashMap<String, java.util.TreeMap<Int, Element>>()
-        for (a in d.select("a[href]:has(img)")) {
+        for (a in Content.clean(d).select("a[href]:has(img)")) {
             val h = a.absUrl("href").substringBefore('#').substringBefore('?')
             if (h.isBlank() || hostOf(h) != host) continue
             val m = tail.matchEntire(h) ?: continue
@@ -937,7 +1006,7 @@ object Net {
         if (map.size < 3 || map.firstKey() != 1 || map.lastKey() != map.size) return null   // tem que ser 1, 2, 3... seguidos
         if (pageUrl.startsWith(prefix)) return null                                          // já está dentro do leitor
         val href1 = map[1]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: return null
-        val declared = totalRx.find(d.body()?.text().orEmpty())?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }?.toIntOrNull() ?: 0
+        val declared = totalRx.findAll(d.body()?.text().orEmpty()).mapNotNull { m -> m.groupValues[1].ifBlank { m.groupValues[2] }.toIntOrNull() }.firstOrNull { it >= map.size && it <= 600 } ?: 0   // o primeiro "Pages: N" que cabe (ignora números soltos como "2 pages ago")
         val total = maxOf(map.size, if (declared in map.size..600) declared else 0)
         fun urlFor(i: Int): String = map[i]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: href1.replace(Regex("/1(/?)$"), "/$i$1")
 
@@ -946,7 +1015,8 @@ object Net {
         val rule = HashMap<Int, MatchResult>()
         for ((i, a) in map) { val t = a.selectFirst("img")?.let { imgUrl(it) } ?: continue; ruleRx.matchEntire(t)?.takeIf { it.groupValues[2].toIntOrNull() == i }?.let { rule[i] = it } }
         val lastRule = rule.entries.maxByOrNull { it.key }?.value
-        if (lastRule == null) {
+        val strong = declared > map.size   // a página diz "Pages: 36" e só mostra 10: é uma galeria com "View All"
+        if (lastRule == null && !strong) {
             // sem esse padrão: só aceita se a imagem grande da página 1 for mesmo a da miniatura (mesma pasta ou mesmo nome)
             val thumb = map[1]?.selectFirst("img")?.let { imgUrl(it) } ?: return null
             val f1 = readerImage(href1, cookie) ?: return null
@@ -978,7 +1048,14 @@ object Net {
         Engines.imagesFor(pageUrl)?.let { return it }
         val d = html(pageUrl, cookie)
         val gallery = pagesFrom(d, pageUrl).map { Engines.fullSize(it) }
-        val out = if (gallery.size >= 2) gallery else listOfNotNull(bestImage(d, pageUrl) ?: gallery.firstOrNull())
+        var out = if (gallery.size >= 2) gallery else listOfNotNull(bestImage(d, pageUrl) ?: gallery.firstOrNull())
+        if (out.isEmpty() || (gallery.isEmpty() && d.select("a[href]").size < 8 && (d.body()?.text()?.length ?: 0) < 600)) {   // página vazia no HTML puro: tenta com o JavaScript rodado
+            rendered(pageUrl, cookie)?.let { rd ->
+                val g2 = pagesFrom(rd, pageUrl).map { Engines.fullSize(it) }
+                val o2 = if (g2.size >= 2) g2 else listOfNotNull(bestImage(rd, pageUrl) ?: g2.firstOrNull())
+                if (o2.isNotEmpty()) out = o2
+            }
+        }
         out.forEach { noteRef(it, pageUrl) }
         return out
     }
@@ -1003,8 +1080,17 @@ object Net {
     }
 
     private fun pagesFrom(d: Document, pageUrl: String): List<String> {
+        val seen = HashSet<String>()
+        return pagesFromRaw(d, pageUrl).filter { seen.add(Content.imageKey(it)) }   // a mesma imagem em cópias (miniatura, original, noscript) conta uma vez
+    }
+    private fun pagesFromRaw(d: Document, pageUrl: String): List<String> {
+        Engines.scriptImages(d)?.let { return it }   // MangaThemesia: páginas no script do leitor
+        run {   // grade de miniaturas numeradas 1..N = a lista de páginas da obra (antes dos recomendados, que não têm numeração)
+            val thumbs = Content.numberedThumbs(Content.clean(d)).mapNotNull { it.selectFirst("img")?.let { im -> imgUrl(im) }?.takeIf { u -> u.isNotBlank() && !Content.isPlaceholder(u) } }.map { Engines.fullSize(it) }
+            if (thumbs.size >= 3) return thumbs
+        }
         val host = hostOf(pageUrl)
-        val clean = Jsoup.parse(d.outerHtml(), d.location())
+        val clean = Content.clean(d)   // sem "semelhantes", recomendados, comentários e menus
         clean.allElements.filter { isJunk(it) }.forEach { try { it.remove() } catch (e: Exception) { } }
         val known = listOf("#readerarea img", ".reading-content img", ".chapter-content img", "#chapter-container img", ".read-container img", "#imgs img",
             ".container-chapter-read img", ".reader-area img", ".chapter-images img", ".page-break img", "[class*=reader] img", "[id*=reader] img", "[class*=chapter] img", ".entry-content img")
@@ -1088,7 +1174,20 @@ object Net {
 
     /** Varre TODAS as páginas de episódios que o site oferece (segue o "próxima página" e os links "Ver tudo" até não aparecer episódio novo). */
     fun episodes(pageUrl: String, cookie: String, loose: Boolean = false): List<Episode> {
-        if (MangaDash.handles(pageUrl)) return MangaDash.chapters(pageUrl)
+        val plain = try { episodesPlain(pageUrl, cookie, loose) } catch (e: Exception) { if (renderer == null) throw e else emptyList() }
+        if (plain.isNotEmpty()) return plain
+        val d0 = try { html(pageUrl, cookie) } catch (e: Exception) { null }
+        d0?.let { Engines.madaraChapters(it, pageUrl) }?.let { ad ->   // Madara: a lista vem por AJAX
+            val m = LinkedHashMap<String, Episode>()
+            for (e in episodesFrom(ad, pageUrl, loose)) m.putIfAbsent(e.url, e)
+            if (m.isNotEmpty()) return m.values.sortedWith(compareBy({ it.season }, { it.number == null }, { it.number ?: 0.0 }))
+        }
+        val rd = rendered(pageUrl, cookie) ?: return plain   // lista montada por JavaScript: lê a página já pronta
+        val all = LinkedHashMap<String, Episode>()
+        for (e in episodesFrom(rd, rd.location().ifBlank { pageUrl }, loose)) all.putIfAbsent(e.url, e)
+        return all.values.sortedWith(compareBy({ it.season }, { it.number == null }, { it.number ?: 0.0 }))
+    }
+    private fun episodesPlain(pageUrl: String, cookie: String, loose: Boolean): List<Episode> {
         val all = LinkedHashMap<String, Episode>(); val visited = HashSet<String>()
         fun scan(start: String): Document {
             var d = html(start, cookie); var url = start; visited.add(start)
@@ -1163,14 +1262,14 @@ object Net {
     }
 
     private fun episodesFrom(d: Document, pageUrl: String, loose: Boolean = false): List<Episode> {
-        val clean = Jsoup.parse(d.outerHtml(), d.location())
+        val clean = Content.clean(d)
         clean.allElements.filter { isJunk(it) }.forEach { try { it.remove() } catch (e: Exception) { } }
         val epRx = Regex("(?:epis[oó]dio|episode|\\bep\\b|cap[ií]tulo|\\bcap\\b|chapter|\\bch\\b|\\bissues?\\b|edi[cç][aã]o|\\bvolume)[\\s._#:-]*0*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
         val tailRx = Regex("(?:^|[/_-])0*(\\d{1,4})/?$")
         val host = hostOf(pageUrl)
         val cands = clean.select("a[href]").filter { a ->
             val h = a.absUrl("href"); val t = a.text().trim()
-            h.isNotBlank() && !h.endsWith("#") && !h.startsWith("javascript") && hostOf(h) == host && h.trimEnd('/') != pageUrl.trimEnd('/') &&
+            h.isNotBlank() && !h.endsWith("#") && !h.startsWith("javascript") && hostOf(h) == host && h.trimEnd('/') != pageUrl.trimEnd('/') && !Content.isTaxonomyUrl(h) &&
                 t.length in 1..120 && !h.contains("/page/") && !h.contains("page=") &&
                 (epRx.containsMatchIn(t) || epRx.containsMatchIn(h) ||
                     (tailRx.containsMatchIn(h.substringBefore('?')) && t.any { it.isLetter() } && t.any { it.isDigit() } && t.length <= 60))

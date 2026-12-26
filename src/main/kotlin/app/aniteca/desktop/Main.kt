@@ -18,7 +18,7 @@ private fun useBundledVlc() {
     listOf("libvlccore", "libvlc").forEach { com.sun.jna.NativeLibrary.addSearchPath(it, dir.absolutePath) }
 }
 
-fun main() = useBundledVlc().also { app.midiahub.Net.render = { Browser.load(it)?.html } }.let { application {
+fun main() = useBundledVlc().also { app.midiahub.Net.renderer = { url, cookie -> Browser.render(url, cookie) } }.let { application {
     val scope = rememberCoroutineScope()
     val model = remember { Model(scope) }
     val state = rememberWindowState(placement = WindowPlacement.Maximized)   // o app abre ocupando a tela toda

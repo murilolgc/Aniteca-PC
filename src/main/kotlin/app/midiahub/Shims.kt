@@ -1,12 +1,15 @@
 package app.midiahub
 
 import java.io.ByteArrayInputStream
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 
 /**
  * Peças que o núcleo do Android (Net, Cloud, Sync, Models...) espera encontrar e que no PC são mais simples.
- * Os arquivos Models.kt, Sync.kt, Net.kt, Social.kt, Rel.kt e Nsfw.kt são CÓPIAS EXATAS dos do app Android (pasta app/midiahub).
+ * Os arquivos Models.kt, Sync.kt, Net.kt, SiteCatalog.kt, Engines.kt, Content.kt, ErrorLog.kt, Social.kt, Rel.kt e Nsfw.kt são CÓPIAS EXATAS dos do app Android (pasta app/midiahub).
  * Diferenças só em: Cloud.kt (um gancho a mais em exchange), AdBlock.kt (sem WebView) e Guard.kt (só texto).
  */
 object Config {
@@ -37,5 +40,26 @@ object Thumbs {
         } catch (e: Exception) { false }
         ok[url] = v
         return v
+    }
+
+    /** Um endereço de miniatura que abre para este resultado, ou null. */
+    fun best(h: Hit, referer: String, cookie: String): String? {
+        for (c in (listOfNotNull(h.thumb) + h.alts).distinct()) if (loads(c, referer)) return c
+        return try {
+            val d = Net.html(h.pageUrl, cookie)
+            val og = d.selectFirst("meta[property=og:image], meta[property=og:image:secure_url], meta[name=twitter:image]")?.absUrl("content")
+            if (!og.isNullOrBlank() && loads(og, h.pageUrl)) og else null
+        } catch (e: Exception) { null }
+    }
+
+    /** Confere todos os resultados ao mesmo tempo e devolve só os que têm miniatura que abre (já trocando pelo endereço que funcionou). */
+    fun verify(hits: List<Hit>, referer: String, cookieOf: (String) -> String): List<Hit> {
+        if (hits.isEmpty()) return hits
+        val ex = Executors.newFixedThreadPool(8)
+        try {
+            val tasks = hits.map { h -> Callable<Hit?> { best(h, referer, cookieOf(h.pageUrl))?.let { h.copy(thumb = it) } } }
+            val futs = ex.invokeAll(tasks, 20, TimeUnit.SECONDS)
+            return hits.indices.mapNotNull { i -> try { futs[i].get() } catch (e: Exception) { null } }
+        } finally { ex.shutdownNow() }
     }
 }

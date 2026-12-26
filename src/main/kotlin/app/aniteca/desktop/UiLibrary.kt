@@ -116,8 +116,9 @@ import kotlinx.coroutines.withContext
             }
             else if (m.libSearching) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ m.libSearching = false; m.libQuery = "" }) { Text("←") }
-                OutlinedTextField(m.libQuery, { m.libQuery = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Pesquisar na biblioteca (nome, autor ou tag)…") },
-                    trailingIcon = { if (m.libQuery.isNotEmpty()) TextButton({ m.libQuery = "" }) { Text("✕") } })
+                val libPool = remember(pool) { pool.flatMap { listOf(it.title, it.author) }.filter { it.isNotBlank() }.distinct() }
+                AutoCompleteField(m.libQuery, { m.libQuery = it }, libPool, Modifier.weight(1f), placeholder = { Text("Pesquisar na biblioteca (nome, autor ou tag)…") },
+                    trailing = { if (m.libQuery.isNotEmpty()) TextButton({ m.libQuery = "" }) { Text("✕") } })
             }
             else Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {

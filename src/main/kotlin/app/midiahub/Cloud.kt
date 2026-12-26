@@ -234,6 +234,18 @@ class Cloud(private val secrets: SecretStore) {
         Report(remote, done, warn, failed)
     }
 
+    // ---------- erros e anomalias (tabela app_errors) ----------
+    suspend fun sendErrors(items: List<ErrorLog.Entry>, appVersion: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val rows = items.map { e -> buildJsonObject {
+                put("app_version", appVersion); put("kind", e.kind)
+                e.source?.let { put("source_url", it) }; e.page?.let { put("page_url", it) }; e.query?.let { put("query", it) }; e.detail?.let { put("detail", it) }
+            } }
+            val r = authed("POST", "/rest/v1/app_errors", JsonArray(rows).toString(), mapOf("Prefer" to "return=minimal"))
+            r.first in 200..299
+        } catch (e: Exception) { false }
+    }
+
     // ---- apelido, senha e ideias ----
     suspend fun loadNick(): String? = withContext(Dispatchers.IO) {
         try {

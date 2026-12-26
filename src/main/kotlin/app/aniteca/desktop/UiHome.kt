@@ -26,8 +26,9 @@ val Fire = Brush.horizontalGradient(listOf(Color(0xFFFFD23F), Color(0xFFFF7A18),
 private val Night = Color(0xFF0A0A0A)
 
 /** Lista horizontal com setas sobre um degradê; cada seta só aparece se houver itens daquele lado. */
-@Composable fun FireRow(horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(16.dp), content: LazyListScope.() -> Unit) {
-    val state = rememberLazyListState(); val scope = rememberCoroutineScope()
+@Composable fun FireRow(horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(16.dp),
+    state: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
+    val scope = rememberCoroutineScope()
     fun move(dir: Int) { scope.launch { state.animateScrollBy(dir * state.layoutInfo.viewportSize.width * 0.8f, androidx.compose.animation.core.tween(600, easing = androidx.compose.animation.core.FastOutSlowInEasing)) } }
     Box {
         LazyRow(Modifier.fillMaxWidth(), state, horizontalArrangement = horizontalArrangement, content = content)
