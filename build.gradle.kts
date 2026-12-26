@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "app.aniteca"
-version = "1.14.0"
+version = "1.14.1"
 
 dependencies {
     implementation(compose.desktop.currentOs)

@@ -1,3 +1,7 @@
+Aniteca PC 1.14.1
+
+- Correção: filmes e outros conteúdos de um episódio só, em que a página tem apenas o botão "Assistir", agora abrem: o app entra na página do player.
+
 Aniteca PC 1.14.0
 
 - Busca igual à do celular: Animes/Mangás, 📌 Fixado / Todas / Há resultados e uma linha por fonte, carregando mais conforme você avança.
