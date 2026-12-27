@@ -68,6 +68,7 @@ class SearchState(private val m: Model, private val scope: CoroutineScope) {
     fun go() {
         val text = q.trim()
         if (text.isEmpty()) return
+        if (Safety.term(text, lib.settings.showAdult)) { info = Safety.MESSAGE; m.toast(Safety.MESSAGE); return }
         remember(text)
         val ex = expanded
         if (ex != null) {

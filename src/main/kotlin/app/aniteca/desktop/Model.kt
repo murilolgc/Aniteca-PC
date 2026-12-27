@@ -26,7 +26,7 @@ import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.14.1" }
+object AppInfo { const val VERSION = "1.15.0" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
@@ -53,7 +53,7 @@ class Model(private val scope: CoroutineScope) {
     }
 
     init { Gate.setEmail(cloud.email) }
-    var lib by mutableStateOf((Store.loadLibrary() ?: Library()).migrated().also { AdBlock.protect(it.sources.mapNotNull { s -> hostOf(s.baseUrl) }) })
+    var lib by mutableStateOf((Store.loadLibrary() ?: Library()).migrated().safe().also { AdBlock.protect(it.sources.mapNotNull { s -> hostOf(s.baseUrl) }) })
         private set
     var loggedIn by mutableStateOf(cloud.loggedIn())
     var email by mutableStateOf(cloud.email ?: "")
@@ -124,7 +124,7 @@ class Model(private val scope: CoroutineScope) {
     private fun rescanOnce() { if (lib.settings.scanVer < SCAN_VER) mutate(sync = false) { it.reanalyze() } }
 
     fun mutate(sync: Boolean = true, f: (Library) -> Library) {
-        lib = f(lib); mutations++
+        lib = f(lib).safe(); mutations++
         scheduleSave()
         if (sync) { unsynced = true; scheduleSync() }
     }
@@ -153,7 +153,7 @@ class Model(private val scope: CoroutineScope) {
             val rep = cloud.exchange(start) { remote, failed -> SyncRules.reconcile(start, remote, known, dirty, failed) }
             // junta no estado ATUAL (o que você mexeu enquanto a rede trabalhava não se perde)
             val merged = SyncRules.reconcile(lib, rep.remote, known, dirty, rep.failed).merge(rep.remote)
-                .let { m -> m.copy(pendingDeletes = m.pendingDeletes - rep.done.toSet()) }
+                .let { m -> m.copy(pendingDeletes = m.pendingDeletes - rep.done.toSet()) }.safe()
             lib = merged; AdBlock.protect(merged.sources.mapNotNull { hostOf(it.baseUrl) }); scheduleSave()
             val hhmm = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
             if (rep.warnings.isEmpty()) {
@@ -308,7 +308,7 @@ class Model(private val scope: CoroutineScope) {
             ?: Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), h.adult || s.adult, author = h.author ?: "")
 
     // ------------------------------------------------------------------ detalhe da obra
-    fun openItem(i: Item) { viewing = i; loadDetail(i) }
+    fun openItem(i: Item) { if (Safety.item(i)) { toast(Safety.MESSAGE); return }; viewing = i; loadDetail(i) }
     fun closeItem() { viewing = null }
 
     fun loadDetail(i: Item, force: Boolean = false) {
@@ -582,6 +582,7 @@ class Model(private val scope: CoroutineScope) {
 
     // ------------------------------------------------------------------ fontes
     fun addSource(rawUrl: String, name: String, forced: Kind?) {
+        if (Safety.url(rawUrl.trim().let { if (it.startsWith("http", true)) it else "https://$it" }) || Safety.text(name, true)) { toast(Safety.MESSAGE); return }
         if (busy) return
         scope.launch {
             busy = true

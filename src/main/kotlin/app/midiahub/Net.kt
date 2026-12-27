@@ -19,6 +19,7 @@ object Net {
     val http: OkHttpClient = OkHttpClient.Builder().followRedirects(true)
         .addInterceptor { chain ->       // bloqueador de anúncios: vale para busca, páginas, miniaturas e downloads
             val h = chain.request().url.host; AdBlock.check(h)
+            if (!h.endsWith("supabase.co") && Safety.url(chain.request().url.toString())) throw java.io.IOException(Safety.MESSAGE)
             chain.proceed(chain.request())
         }
         .connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
@@ -42,6 +43,7 @@ object Net {
     @Volatile var playRenderer: ((String, String) -> Pair<String, String>?)? = null
     fun renderedPlay(url: String, cookie: String): Document? {
         val r = playRenderer ?: return null
+        if (Safety.url(url)) return null
         val got = try { r(url, cookie) } catch (e: Exception) { null } ?: return null
         return Jsoup.parse(got.first, got.second.ifBlank { url })
     }
@@ -49,18 +51,21 @@ object Net {
     /** Página já montada pelo JavaScript (guardada por 5 minutos), ou null se não há navegador, deu erro ou o site pede verificação de robô. */
     fun rendered(url: String, cookie: String): Document? {
         val r = renderer ?: return null
+        if (Safety.url(url)) return null
         val now = System.currentTimeMillis()
         renderCache[url]?.let { if (now - it.first < 5 * 60_000L) return it.second }
         val got = try { r(url, cookie) } catch (e: Exception) { null } ?: return null
         val d = Jsoup.parse(got.first, got.second.ifBlank { url })
         if (Regex("verifica[cç][aã]o de seguran[cç]a|checking your browser|just a moment|captcha", RegexOption.IGNORE_CASE).containsMatchIn(d.title() + " " + d.body()?.text()?.take(300))) return null
+        if (Safety.page(d)) return null
         renderCache[url] = now to d
         if (renderCache.size > 40) renderCache.entries.removeIf { now - it.value.first > 5 * 60_000L }
         return d
     }
 
-    fun html(url: String, cookie: String): Document =
+    private fun rawHtml(url: String, cookie: String): Document =
         http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
+    fun html(url: String, cookie: String): Document = rawHtml(url, cookie).also { if (Safety.page(it)) throw java.io.IOException(Safety.MESSAGE) }
 
     // ---------- pedidos de download: se o servidor responde 403, o app troca o "disfarce" do pedido e lembra o que funcionou ----------
     /** Erro de HTTP num download (a central de downloads decide quantas vezes vale tentar de novo, conforme o código). */
@@ -176,6 +181,7 @@ object Net {
      * testa os outros modelos possíveis e guarda o que funcionar.
      */
     fun smartSearch(tpl: String?, base: String, q: String, cookie: String): Pair<PageResult, String?> {
+        if (Safety.term(q, adultOk) || Safety.url(base)) return PageResult(emptyList(), null) to tpl
         fun url(t: String) = t.replace("{q}", URLEncoder.encode(q, "UTF-8"))
         fun relevant(p: PageResult) = p.hits.any { Rel.score(q, it.title) > 0 }
         var firstTry: PageResult? = null
@@ -553,7 +559,8 @@ object Net {
         }.build()
     }
 
-    private fun htmlRef(url: String, cookie: String, referer: String): Document =
+    private fun htmlRef(url: String, cookie: String, referer: String): Document = rawHtmlRef(url, cookie, referer).also { if (Safety.page(it)) throw java.io.IOException(Safety.MESSAGE) }
+    private fun rawHtmlRef(url: String, cookie: String, referer: String): Document =
         http.newCall(req(url, cookie, referer)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
 
     /** O endereço termina em arquivo de vídeo? Aceita a barra antes da "?" (ex.: ..._1080p.mp4/?v-acctoken=...), que sites com link assinado usam. */
@@ -682,6 +689,7 @@ object Net {
 
     /** Entra no link do vídeo e acha o arquivo; se o vídeo estiver num player embutido (iframe), entra nele também. */
     fun resolveVideos(pageUrl: String, cookie: String): List<String> {
+        if (Safety.url(pageUrl)) return emptyList()
         Social.videos(pageUrl)?.let { return it }
         var plain = scanVideos(pageUrl, cookie, null)
         if (plain.isEmpty() && playRenderer != null) renderedPlay(pageUrl, cookie)?.let { plain = scanVideos(pageUrl, cookie, it) }   // o player só nasce depois de clicar no botão: o navegador invisível clica (anúncios ficam bloqueados) e devolve a página com os players
@@ -967,6 +975,7 @@ object Net {
 
     /** Páginas do capítulo: só as imagens da área de leitura, sem anúncios, pop-ups, comentários ou miniaturas. */
     fun resolvePages(pageUrl: String, cookie: String): List<String> {
+        if (Safety.url(pageUrl)) return emptyList()
         val plain = try { resolvePagesPlain(pageUrl, cookie) } catch (e: Exception) { if (renderer == null) throw e else emptyList() }
         if (renderer == null) return plain
         if (plain.isNotEmpty()) {   // a página diz "Pages 17" mas só mostrou 16 (botões "Load more / View all"): clica e relê
