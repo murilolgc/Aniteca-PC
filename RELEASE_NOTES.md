@@ -1,17 +1,7 @@
-Aniteca PC 1.15.0
+Aniteca PC 1.16.0
 
-- Bloqueio permanente de conteúdo sexual envolvendo menores, inclusive desenhado: sem opção para desligar. Sites e itens bloqueados saem da biblioteca, do histórico, dos downloads e da nuvem.
-
-- Correção: filmes e outros conteúdos de um episódio só, em que a página tem apenas o botão "Assistir", agora abrem: o app entra na página do player.
-
-Aniteca PC 1.14.0
-
-- Busca igual à do celular: Animes/Mangás, 📌 Fixado / Todas / Há resultados e uma linha por fonte, carregando mais conforme você avança.
-- Filtros: buscar por tag, categorias, só nomes parecidos e busca por autor.
-- Completar automático na busca e na pesquisa da biblioteca (botão "✓ Aceitar").
-- Busca dentro de uma fonte sem perder a busca geral: "← Voltar" devolve os resultados de antes.
-- Motor do celular: catálogo de sites e temas, categorias que voltam como resultado já abertas, só miniaturas que abrem e busca pela barra do próprio site (precisa do Edge ou Chrome no computador).
-- Na primeira abertura, a biblioteca é relida e fontes repetidas ou com endereço corrompido saem da lista.
+- Volta à base 1.13, com a busca do Android 0.25.3.
+- Novo: botão "Reportar erro" nos itens abertos. Nada é enviado sozinho.
 
 Aniteca PC 1.13.0
 

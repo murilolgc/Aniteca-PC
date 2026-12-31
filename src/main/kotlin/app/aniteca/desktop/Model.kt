@@ -26,9 +26,13 @@ import java.text.Normalizer
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-object AppInfo { const val VERSION = "1.15.0" }
+object AppInfo { const val VERSION = "1.16.0" }
 
 fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+
+/** Uma linha da busca: o que veio de UMA fonte. */
+data class SearchRow(val source: Source, val hits: List<Hit> = emptyList(), val next: String? = null, val loading: Boolean = false,
+    val error: String? = null, val note: String = "")
 
 /** O que a tela de detalhe mostra de uma obra: episódios/capítulos (com temporadas), descrição, tags. */
 data class DetailState(val loading: Boolean = false, val loaded: Boolean = false, val eps: List<Episode> = emptyList(),
@@ -53,7 +57,7 @@ class Model(private val scope: CoroutineScope) {
     }
 
     init { Gate.setEmail(cloud.email) }
-    var lib by mutableStateOf((Store.loadLibrary() ?: Library()).migrated().safe().also { AdBlock.protect(it.sources.mapNotNull { s -> hostOf(s.baseUrl) }) })
+    var lib by mutableStateOf((Store.loadLibrary() ?: Library()).migrated().also { AdBlock.protect(it.sources.mapNotNull { s -> hostOf(s.baseUrl) }) })
         private set
     var loggedIn by mutableStateOf(cloud.loggedIn())
     var email by mutableStateOf(cloud.email ?: "")
@@ -65,7 +69,7 @@ class Model(private val scope: CoroutineScope) {
     var toastMsg by mutableStateOf("")
     var unsynced by mutableStateOf(false)     // há mudanças que ainda não subiram para a nuvem
 
-    init { AdBlock.enabled = lib.settings.adBlock; Net.adultOk = lib.settings.showAdult }
+    init { AdBlock.enabled = lib.settings.adBlock }
 
     // ---- atualização do app (GitHub Releases) ----
     var update by mutableStateOf<UpdateInfo?>(null)
@@ -100,8 +104,16 @@ class Model(private val scope: CoroutineScope) {
     var fullscreen by mutableStateOf(false)
     private var vlcOk: Boolean? = null
 
-    // ---- busca (ver Search.kt) ----
-    val search = SearchState(this, scope)
+    // ---- busca ----
+    var sQuery by mutableStateOf("")
+    var sKind by mutableStateOf<Kind?>(null)
+    var sSources by mutableStateOf<Set<String>>(emptySet())   // vazio = todas as fontes do tipo
+    var sInit by mutableStateOf(false)
+    var rows by mutableStateOf<List<SearchRow>>(emptyList())
+    var searching by mutableStateOf(false)
+    var sFocus by mutableStateOf<String?>(null)        // baseUrl da fonte aberta (a busca vale só para ela)
+    var sSearched by mutableStateOf("")
+    private var searchJob: Job? = null
 
     private var syncState = Store.loadSyncState()
     private var mutations = 0L
@@ -124,12 +136,12 @@ class Model(private val scope: CoroutineScope) {
     private fun rescanOnce() { if (lib.settings.scanVer < SCAN_VER) mutate(sync = false) { it.reanalyze() } }
 
     fun mutate(sync: Boolean = true, f: (Library) -> Library) {
-        lib = f(lib).safe(); mutations++
+        lib = f(lib); mutations++
         scheduleSave()
         if (sync) { unsynced = true; scheduleSync() }
     }
 
-    internal fun markDirtySource(base: String) {
+    private fun markDirtySource(base: String) {
         syncState = syncState.copy(dirtySources = (syncState.dirtySources + base).distinct()); Store.saveSyncState(syncState)
     }
 
@@ -145,15 +157,13 @@ class Model(private val scope: CoroutineScope) {
         if (!syncMutex.tryLock()) { syncAgain = true; return }
         try {
             syncing = true; status = "Sincronizando…"
-            val errs = ErrorLog.drain()   // problemas de busca/leitura desde a última rodada: sobem para a nuvem (tabela app_errors)
-            if (errs.isNotEmpty() && !cloud.sendErrors(errs, "PC " + AppInfo.VERSION)) ErrorLog.requeue(errs)
             val known = syncState.known.toHashSet(); val dirty = syncState.dirtySources.toHashSet()
             val before = mutations
             val start = lib
             val rep = cloud.exchange(start) { remote, failed -> SyncRules.reconcile(start, remote, known, dirty, failed) }
             // junta no estado ATUAL (o que você mexeu enquanto a rede trabalhava não se perde)
             val merged = SyncRules.reconcile(lib, rep.remote, known, dirty, rep.failed).merge(rep.remote)
-                .let { m -> m.copy(pendingDeletes = m.pendingDeletes - rep.done.toSet()) }.safe()
+                .let { m -> m.copy(pendingDeletes = m.pendingDeletes - rep.done.toSet()) }
             lib = merged; AdBlock.protect(merged.sources.mapNotNull { hostOf(it.baseUrl) }); scheduleSave()
             val hhmm = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
             if (rep.warnings.isEmpty()) {
@@ -240,7 +250,7 @@ class Model(private val scope: CoroutineScope) {
         Store.clearAccount()
         syncState = SyncState(); lib = Library(); loggedIn = false; email = ""; nick = null; status = ""; unsynced = false
         viewing = null; groupKey = null; selection = emptySet(); libQuery = ""; libSearching = false; favOnly = false; newOnly = false
-        tab = 0; search.reset(); details = emptyMap(); fr.clear()
+        tab = 0; rows = emptyList(); sFocus = null; details = emptyMap(); fr.clear()
     }
     fun signOut() { leave(); loginError = null }
 
@@ -256,6 +266,14 @@ class Model(private val scope: CoroutineScope) {
     }
 
     fun shareAvatar(e: String, c: Long) { scope.launch { cloud.setAvatar(e, c) } }
+    /** Só envia quando a pessoa pede: o que ela escreveu + o endereço e o modelo da página aberta. */
+    fun reportError(book: Item, note: String, done: (String) -> Unit) {
+        scope.launch {
+            val model = try { withContext(Dispatchers.IO) { Net.reportModel(book.pageUrl, cookieFor(book.pageUrl), book.kind, "") } } catch (e: Exception) { "{}" }
+            val err = cloud.sendReport(VERSION, book.kind.name, book.pageUrl, book.sourceUrl, note, model)
+            done(if (err == null) "Relato enviado. Obrigado!" else "Não consegui enviar: $err")
+        }
+    }
     fun sendPasswordCode(done: (String?) -> Unit) { scope.launch { done(cloud.sendCode(email)) } }
     /** Só troca depois de conferir a senha atual ou o código do e-mail. */
     fun changePasswordChecked(proof: String, byCode: Boolean, p: String, done: (String?) -> Unit) {
@@ -291,9 +309,7 @@ class Model(private val scope: CoroutineScope) {
 
     // ------------------------------------------------------------------ ajustes da biblioteca (só neste computador)
     private fun setting(f: (Settings) -> Settings) = mutate(sync = false) { it.copy(settings = f(it.settings)) }
-    fun setShowAdult(b: Boolean) { Net.adultOk = b; setting { it.copy(showAdult = b) } }
-    fun setGridView(b: Boolean) = setting { it.copy(gridView = b) }
-    fun setSearchAuthor(b: Boolean) = setting { it.copy(searchAuthor = b) }
+    fun setShowAdult(b: Boolean) = setting { it.copy(showAdult = b) }
     fun setLibType(i: Int) { selection = emptySet(); setting { it.copy(libraryType = i, libraryCat = "all") } }
     fun setLibCat(v: String) { if (lib.settings.libraryCat != v) setting { it.copy(libraryCat = v) } }
     fun setSort(v: String) = setting { it.copy(librarySort = v) }
@@ -302,13 +318,93 @@ class Model(private val scope: CoroutineScope) {
     fun setFilterByName(b: Boolean) = setting { it.copy(filterByName = b) }
     fun setAdBlock(b: Boolean) { AdBlock.enabled = b; setting { it.copy(adBlock = b) } }
 
+    // ------------------------------------------------------------------ busca
+    /** Ao abrir a aba Buscar pela primeira vez: as fontes favoritas já vêm marcadas (como no celular). */
+    fun initSearch() {
+        if (sInit) return
+        sInit = true
+        val fav = lib.sources.filter { it.favorite }.map { it.baseUrl }.toSet()
+        if (fav.isNotEmpty()) sSources = fav
+    }
+
+    /** Busca em todas as fontes escolhidas; dentro de uma fonte aberta ([sFocus]) a busca vale só para ela, como no celular. */
+    fun search() {
+        val q = sQuery.trim()
+        if (q.isEmpty()) return
+        searchJob?.cancel()
+        val k = sKind
+        val focus = sFocus
+        val pool = lib.sources.filter { s ->
+            if (focus != null) s.baseUrl == focus
+            else (lib.settings.showAdult || !s.adult) && (k == null || s.has(k)) && (sSources.isEmpty() || s.baseUrl in sSources)
+        }
+        sSearched = q
+        if (pool.isEmpty()) { rows = emptyList(); searching = false; toast("Nenhuma fonte para esse tipo. Adicione links na aba Fontes."); return }
+        rows = pool.map { SearchRow(it, loading = true) }
+        searching = true
+        searchJob = scope.launch {
+            val jobs = pool.map { s ->
+                launch {
+                    val r = try { withContext(Dispatchers.IO) { searchOne(s, q) } }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { Pair(SearchRow(s, error = "Falha: " + (e.message ?: e.javaClass.simpleName)), null) }
+                    rows = rows.map { if (it.source.baseUrl == s.baseUrl) r.first else it }
+                    val learned = r.second
+                    if (learned != null && learned != s.searchTemplate) {   // o modelo de busca que funcionou fica salvo (e vai para a nuvem)
+                        markDirtySource(s.baseUrl)
+                        mutate { l -> l.copy(sources = l.sources.map { x -> if (x.baseUrl == s.baseUrl) x.copy(searchTemplate = learned) else x }) }
+                    }
+                }
+            }
+            jobs.forEach { it.join() }
+            searching = false
+        }
+    }
+
+    /** Mesma pesquisa do celular (Net.smartSearch), só sem o "navegador invisível" (que depende do WebView do Android). */
+    private fun searchOne(s: Source, q: String): Pair<SearchRow, String?> {
+        val ck = cookieFor(s.baseUrl)
+        val (p, tpl) = Net.smartSearch(s.searchTemplate, s.baseUrl, q, ck)
+        val all = NsfwGuard.analyzeHits(p.hits, s.baseUrl)
+        val ranked = all.filter { Rel.hit(q, it, true) > 0 }.sortedByDescending { Rel.hit(q, it, true) }
+        val shown = if (lib.settings.filterByName && ranked.isNotEmpty()) ranked else all
+        val note = when {
+            all.isEmpty() && s.browserSearch -> "Este site só pesquisa pelo navegador interno do celular. Pesquise por lá ou abra o site."
+            all.isEmpty() -> "Nada encontrado."
+            shown.size < all.size -> "${all.size - shown.size} resultado(s) sem relação com o nome foram escondidos."
+            lib.settings.filterByName && ranked.isEmpty() -> "Nenhum título combinou; mostrando o que o site devolveu."
+            else -> ""
+        }
+        return Pair(SearchRow(s, hits = shown, next = p.next, note = note), tpl)
+    }
+
+    fun loadMore(base: String) {
+        val row = rows.firstOrNull { it.source.baseUrl == base } ?: return
+        val next = row.next ?: return
+        if (row.loading) return
+        rows = rows.map { if (it.source.baseUrl == base) it.copy(loading = true) else it }
+        scope.launch {
+            val p = try { withContext(Dispatchers.IO) { Net.pageG(next, cookieFor(next)) } }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            rows = rows.map { r ->
+                if (r.source.baseUrl != base) r
+                else if (p == null) r.copy(loading = false, error = "Não consegui carregar mais.")
+                else {
+                    val seen = r.hits.map { it.pageUrl }.toHashSet()
+                    val add = NsfwGuard.analyzeHits(p.hits.filter { seen.add(it.pageUrl) }, base)
+                    r.copy(hits = r.hits + add, next = p.next?.takeIf { add.isNotEmpty() }, loading = false, error = null)
+                }
+            }
+        }
+    }
+
     /** Transforma um resultado da busca no "livro" que a tela de detalhe abre (ainda fora da biblioteca). */
     fun itemOfHit(s: Source, h: Hit): Item =
         lib.items.firstOrNull { it.pageUrl == h.pageUrl }
             ?: Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), h.adult || s.adult, author = h.author ?: "")
 
     // ------------------------------------------------------------------ detalhe da obra
-    fun openItem(i: Item) { if (Safety.item(i)) { toast(Safety.MESSAGE); return }; viewing = i; loadDetail(i) }
+    fun openItem(i: Item) { viewing = i; loadDetail(i) }
     fun closeItem() { viewing = null }
 
     fun loadDetail(i: Item, force: Boolean = false) {
@@ -582,7 +678,6 @@ class Model(private val scope: CoroutineScope) {
 
     // ------------------------------------------------------------------ fontes
     fun addSource(rawUrl: String, name: String, forced: Kind?) {
-        if (Safety.url(rawUrl.trim().let { if (it.startsWith("http", true)) it else "https://$it" }) || Safety.text(name, true)) { toast(Safety.MESSAGE); return }
         if (busy) return
         scope.launch {
             busy = true

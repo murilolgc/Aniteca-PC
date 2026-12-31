@@ -38,6 +38,17 @@ import app.midiahub.*
 /** Página de um item no formato do site: capa grande, informações e episódios em grade. */
 @Composable fun ItemPage(m: Model, book0: Item) {
     var dots by remember { mutableStateOf(false) }
+    var report by remember(book0.pageUrl) { mutableStateOf(false) }
+    var note by remember(book0.pageUrl) { mutableStateOf("") }
+    var status by remember(book0.pageUrl) { mutableStateOf<String?>(null) }
+    if (report) AlertDialog({ report = false }, title = { Text("Reportar erro") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Vai junto o endereço e o modelo desta página.")
+            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("O que aconteceu?") }, minLines = 3)
+            status?.let { Text(it) }
+        } },
+        confirmButton = { TextButton({ status = "Enviando..."; m.reportError(book0, note) { status = it } }, enabled = status != "Enviando..." && status?.startsWith("Relato") != true) { Text("Enviar") } },
+        dismissButton = { TextButton({ report = false }) { Text("Fechar") } })
     val lib = m.lib
     val libItem = lib.items.firstOrNull { it.pageUrl == book0.pageUrl }
     val book = libItem ?: book0
@@ -84,6 +95,7 @@ import app.midiahub.*
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                             Icon(Icons.Outlined.PlayArrow, null); Text((if (video) "Assistir" else "Ler") + (next?.let { " " + epName(it) } ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        OutlinedButton({ status = null; report = true }, Modifier.fillMaxWidth()) { Text("Reportar erro") }
                         Text(book.title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold, maxLines = 3)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {

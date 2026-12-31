@@ -332,7 +332,6 @@ object Engines {
         val cat = mdCatalog()
         val found = cat.map { h -> val n = norm(h.title); h to toks.count { n.contains(it) } }.filter { it.second >= need }
             .sortedWith(compareBy({ p -> val n = norm(p.first.title); if (n == full) 0 else if (n.startsWith(full)) 1 else 2 }, { p -> -p.second })).map { it.first }
-        if (found.isEmpty()) ErrorLog.report("mangadash_sem_resultado", MD, null, q, "catalogo=${cat.size}; parametro=$mdParam; palavras=${toks.size}")
         val per = 24; val from = (page - 1) * per
         if (from >= found.size) return PageResult(emptyList(), null)
         return PageResult(found.drop(from).take(per), if (from + per < found.size) mdNext(q, page + 1) else null)

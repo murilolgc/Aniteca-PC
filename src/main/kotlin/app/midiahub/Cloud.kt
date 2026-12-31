@@ -145,6 +145,20 @@ class Cloud(private val secrets: SecretStore) {
         } catch (e: Exception) { "Não consegui conferir o código." }
     }
 
+    // ---------- relato manual de erro (tabela app_reports) ----------
+    /** Envia o relato. Devolve null se deu certo, ou o motivo. */
+    suspend fun sendReport(appVersion: String, itemKind: String, pageUrl: String, sourceUrl: String, note: String, modelJson: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val row = buildJsonObject {
+                put("app_version", appVersion); put("item_kind", itemKind); put("page_url", pageUrl); put("source_url", sourceUrl)
+                if (note.isNotBlank()) put("note", note.take(2000))
+                put("model", try { json.parseToJsonElement(modelJson) } catch (e: Exception) { JsonNull })
+            }
+            val r = authed("POST", "/rest/v1/app_reports", row.toString(), mapOf("Prefer" to "return=minimal"))
+            if (r.first in 200..299) null else "HTTP ${r.first}"
+        } catch (e: SessionExpired) { "Sessão expirada. Entre de novo na conta." } catch (e: Exception) { e.message ?: "erro" }
+    }
+
     /** Retorna mensagem de erro ou null se deu certo. */
     suspend fun auth(mail: String, pass: String, signUp: Boolean): String? = withContext(Dispatchers.IO) {
         try {
@@ -232,18 +246,6 @@ class Cloud(private val secrets: SecretStore) {
         }
         if (denied.isNotEmpty()) warn.add(0, "Sem permissão no Supabase (tabelas: ${denied.joinToString()}). $FIX_DENIED")
         Report(remote, done, warn, failed)
-    }
-
-    // ---------- erros e anomalias (tabela app_errors) ----------
-    suspend fun sendErrors(items: List<ErrorLog.Entry>, appVersion: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val rows = items.map { e -> buildJsonObject {
-                put("app_version", appVersion); put("kind", e.kind)
-                e.source?.let { put("source_url", it) }; e.page?.let { put("page_url", it) }; e.query?.let { put("query", it) }; e.detail?.let { put("detail", it) }
-            } }
-            val r = authed("POST", "/rest/v1/app_errors", JsonArray(rows).toString(), mapOf("Prefer" to "return=minimal"))
-            r.first in 200..299
-        } catch (e: Exception) { false }
     }
 
     // ---- apelido, senha e ideias ----
